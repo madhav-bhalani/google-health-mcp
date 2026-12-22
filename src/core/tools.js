@@ -309,7 +309,10 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
       const [s, e] = resolveRange(start_date, end_date);
       const nights = await sleepData(s, e, include_timeline);
       const main = nights.filter((n) => n.main_sleep !== false && typeof n.asleep_min === "number");
-      const avg = (k) => (main.length ? round(main.reduce((a, n) => a + (n[k] || 0), 0) / main.length, 0) : undefined);
+      const avg = (k) => {
+        const values = main.map((night) => night[k]).filter(Number.isFinite);
+        return values.length ? round(values.reduce((sum, value) => sum + value, 0) / values.length, 0) : undefined;
+      };
       return { range: [s, e], nights, averages_main_sleep: main.length ? { asleep_min: avg("asleep_min"), efficiency_pct: avg("efficiency_pct"), nights: main.length } : undefined };
     },
   );

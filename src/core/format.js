@@ -127,7 +127,7 @@ export function parseTcxRoute(xml, maxPoints = 150) {
     start: pts[0],
     end: pts[pts.length - 1],
     distance_km: pts[pts.length - 1].dist_km,
-    elevation_gain_m: round(gain, 0),
+    elevation_gain_m: pts.some((p) => p.alt_m !== undefined) ? round(gain, 0) : undefined,
     bounds: { south: Math.min(...lats), west: Math.min(...lons), north: Math.max(...lats), east: Math.max(...lons) },
     track: thin,
   };

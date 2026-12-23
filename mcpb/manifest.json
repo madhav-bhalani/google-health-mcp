@@ -94,7 +94,7 @@
     },
     {
       "name": "health_meal_analysis",
-      "description": "Infer meal categories, workout context and per-meal macros using food timestamps, sleep and workout records."
+      "description": "Infer meal categories, workout context and per-meal macros using timestamps, sleep, workouts and historical food patterns. Flags suspected batch logging and provides provisional suggestions."
     },
     {
       "name": "health_blood_glucose",

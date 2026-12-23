@@ -93,6 +93,10 @@
       "description": "Food and water logged in the Fitbit / Google Health app (or synced from apps connected to it): daily calories, macros and water intake."
     },
     {
+      "name": "health_meal_analysis",
+      "description": "Infer meal categories, workout context and per-meal macros using food timestamps, sleep and workout records."
+    },
+    {
       "name": "health_blood_glucose",
       "description": "Blood glucose readings (mg/dL and mmol/L) with meal timing and source, if logged in the Google Health app or synced from a glucose meter."
     },

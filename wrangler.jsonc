@@ -13,6 +13,7 @@
   // Optional secrets:
   //   ALLOWED_EMAILS         comma-separated Google accounts allowed to sign in (recommended)
   //   COOKIE_ENCRYPTION_KEY  key for consent cookies (derived from the client secret if unset)
+  //   MEAL_PROFILE_JSON     optional private meal-analysis profile (see docs/meal-analysis.md)
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "observability": { "enabled": false },
   "dev": { "port": 8788 }

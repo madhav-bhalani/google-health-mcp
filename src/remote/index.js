@@ -40,6 +40,7 @@ function createServer() {
   const server = new McpServer({ name: "google-health", version: VERSION });
   registerTools(server, {
     client: createClient({ getAccessToken: ({ forceRefresh }) => googleAccessToken(props, forceRefresh), reauthHint: REAUTH_HINT }),
+    mealProfileJson: workerEnv.MEAL_PROFILE_JSON,
     z,
     connectionInfo: async () => ({ mode: "remote", account: props.email, version: VERSION }),
   });

@@ -3,7 +3,8 @@
 
 import { resolveRange, today, addDays, localMidnightIso, localTime, getTimeZone } from "./dates.js";
 import { assessReadiness, MIN_BASELINE_DAYS } from "./readiness.js";
-import { analyzeMeals, mealProfile } from "./meals.js";
+import { analyzeMeals, mealProfile, totals as mealTotals } from "./meals.js";
+import { buildMealHistory, applyMealHistory } from "./meal-history.js";
 import { clean, payload, formatSleep, formatRollup, formatWorkout, parseTcxRoute, dailyDate, num, round } from "./format.js";
 
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 1) }] });
@@ -473,17 +474,21 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
 
   tool(
     "health_meal_analysis",
-    "Infer personal meal categories from logged food timestamps, main sleep wake time, recorded workouts and meal sequence. Returns grouped meals, original categories, workout context, nutritional sums and coverage. Categories are estimates; today can change as records sync. Default today, up to 14 days. Use day_type flexible for holidays or outings; does not modify Google Health.",
+    "Infer personal meal categories using food timestamps, sleep, workouts and prior reliable food logs. Detects potential retrospective batch logging and returns historical suggestions separately from recorded totals. When requires_confirmation is true, ask the user to confirm the estimates; never present suggested times as actual or count suggestions twice. Default today, up to 14 days; history defaults to 30 preceding days if a reliable timestamp cutoff is configured. Use day_type flexible for holidays or outings. Read-only.",
     {
       start_date: z.iso.date().optional().describe("First day, YYYY-MM-DD inclusive. Defaults to end_date."),
       end_date: z.iso.date().optional().describe("Last day, YYYY-MM-DD inclusive. Defaults to today."),
       day_type: z.enum(["auto", "office", "flexible"]).optional().describe("Auto uses configured office weekdays; flexible for holidays or irregular routines."),
+      history_days: z.number().int().min(0).max(60).optional().describe("Prior days to examine (default 30; 0 disables historical lookup). Only dates before the requested range and after the configured reliability cutoff are eligible."),
+      include_habits: z.boolean().optional().describe("Include recurring food and food-combination summaries (default false)."),
+      logging_mode: z.enum(["auto", "recorded", "retrospective"]).optional().describe("Auto detects batch logging. For a single day only, use recorded or retrospective when the user explicitly confirms all timestamps are actual consumption times or retrospective log times, respectively. Not persisted."),
     },
-    async ({ start_date, end_date, day_type }) => {
+    async ({ start_date, end_date, day_type, history_days = 30, include_habits = false, logging_mode = "auto" }) => {
       const dateSchema = z.iso.date();
       if (start_date !== undefined) dateSchema.parse(start_date);
       if (end_date !== undefined) dateSchema.parse(end_date);
       const [s, e] = resolveRange(start_date, end_date, { defaultDays: 1, maxDays: 14 });
+      if (logging_mode !== "auto" && s !== e) throw new Error("Explicit logging_mode is allowed for a single day only.");
       const profile = mealProfile(mealProfileJson);
       const results = await settle([
         ["nutrition", () => client.listPoints("nutrition-log", "session", s, e)],
@@ -493,15 +498,43 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
       if (!Array.isArray(results.nutrition)) throw new Error(results.nutrition.error || "Nutrition records unavailable.");
       const unavailable = Object.fromEntries(Object.entries(results).filter(([, value]) => !Array.isArray(value)).map(([k, v]) => [k, v.error || "Data unavailable"]));
       const truncated = Object.entries(results).filter(([, value]) => value?.truncated === true).map(([k]) => k);
+      const analysis = analyzeMeals({
+        nutrition: results.nutrition,
+        sleep: Array.isArray(results.sleep) ? results.sleep : [],
+        workouts: Array.isArray(results.workouts) ? results.workouts : [],
+        start: s, end: e, profile, dayType: day_type, unavailable, truncated,
+      });
+      let history;
+      let historyStatus = { status: "disabled" };
+      if (history_days && !profile.reliable_from) {
+        historyStatus = { status: "reliability_cutoff_required", note: "Configure reliable_from before historical learning; otherwise only structural anomaly detection is used." };
+      } else if (history_days) {
+        const hEnd = addDays(s < today() ? s : today(), -1);
+        const cutoff = localTime(profile.reliable_from).slice(0, 10);
+        const desiredStart = addDays(hEnd, 1 - history_days);
+        const hStart = cutoff > desiredStart ? cutoff : desiredStart;
+        if (hStart > hEnd) {
+          historyStatus = { status: "insufficient_history", note: "No prior dates after the configured reliability cutoff." };
+        } else {
+          const h = await settle([
+            ["nutrition", () => client.listPoints("nutrition-log", "session", hStart, hEnd)],
+            ["sleep", () => client.listPoints("sleep", "sleep", hStart, hEnd, { pageSize: 25 })],
+            ["workouts", () => client.listPoints("exercise", "session", addDays(hStart, -1), hEnd, { pageSize: 25 })],
+          ]);
+          const issues = Object.entries(h).filter(([, v]) => !Array.isArray(v) || v.truncated === true)
+            .map(([source, v]) => ({ source, reason: v.error || "truncated" }));
+          if (issues.length) {
+            historyStatus = { status: "unavailable_or_truncated", range: [hStart, hEnd], issues, note: "Historical inference disabled; current-day analysis is retained." };
+          } else {
+            const baseline = analyzeMeals({ nutrition: h.nutrition, sleep: h.sleep, workouts: h.workouts, start: hStart, end: hEnd, profile });
+            history = buildMealHistory(baseline, { start: hStart, end: hEnd });
+          }
+        }
+      }
       return {
         range: [s, e],
         time_zone: TIME_ZONE,
-        ...analyzeMeals({
-          nutrition: results.nutrition,
-          sleep: Array.isArray(results.sleep) ? results.sleep : [],
-          workouts: Array.isArray(results.workouts) ? results.workouts : [],
-          start: s, end: e, profile, dayType: day_type, unavailable, truncated,
-        }),
+        ...applyMealHistory(analysis, { history, historyStatus, profile, includeHabits: include_habits, loggingMode: logging_mode, totals: mealTotals }),
       };
     },
   );

@@ -88,7 +88,7 @@ function entry(point) {
   };
 }
 
-function totals(entries) {
+export function totals(entries) {
   const result = {}, coverage = {};
   for (const k of keys) {
     const values = entries.map(e => e[k]).filter(Number.isFinite);

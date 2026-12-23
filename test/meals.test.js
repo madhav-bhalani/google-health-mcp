@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { setTimeZone, getTimeZone } from "../src/core/dates.js";
-import { analyzeMeals, mealProfile } from "../src/core/meals.js";
+import { setTimeZone, getTimeZone, addDays } from "../src/core/dates.js";
+import { analyzeMeals, mealProfile, totals as mealTotals } from "../src/core/meals.js";
 import { registerTools } from "../src/core/tools.js";
+import { buildMealHistory, applyMealHistory, normalizeFood } from "../src/core/meal-history.js";
 
 // Synthetic records model the documented Google Health nutrition-log payload.
 const date = "2026-12-21";
@@ -223,4 +224,222 @@ test("an ambiguous familiar snack after a missed lunch is not forced into lunch"
   ], [night(date, "08:00")]).days[0];
   assert.equal(day.meals[1].category, "unclassified");
   assert.equal(day.meals[1].confidence, "low");
+});
+
+// Phase 2 integration fixtures: fictional foods and past dates relative to the
+// target. No user data, network calls or persistent stores are involved.
+
+const historicalDays = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"];
+const routineFoods = (d, varied = false) => [
+  food(d, "05:45", "Training bar", 120),
+  food(d, "09:10", "Protein shake", 400),
+  food(d, "09:10", "Banana", 90),
+  food(d, "11:45", "Apple", 100),
+  food(d, "13:40", "Rice bowl", 450),
+  food(d, "13:40", "Lentils", 100),
+  food(d, "16:20", "Paneer", 180),
+  food(d, "19:00", "Boiled eggs", 160),
+  food(d, "21:00", "Dinner stew", 500),
+  ...(varied ? [food(d, "11:45", "Banana", 90)] : []),
+];
+function fixtureHistory({ varied = false, training = true, dates = historicalDays, extra = [] } = {}) {
+  const history = run(dates[0], [...dates.flatMap(d => routineFoods(d, varied)), ...extra],
+    dates.map(d => night(d, "05:20")), training ? dates.map(d => exercise(d, "07:00", "08:45")) : [],
+    { end: dates.at(-1) });
+  return buildMealHistory(history, { start: dates[0], end: dates.at(-1) });
+}
+function phase2(nutrition, { history = fixtureHistory(), sleep = [night(date, "05:20")], workouts = [exercise(date, "07:00", "08:45")], opts = {}, includeHabits = true, loggingMode = "auto" } = {}) {
+  const old = getTimeZone();
+  setTimeZone("Asia/Kolkata");
+  try {
+    const base = analyzeMeals({ start: date, end: date, nutrition, sleep, workouts, profile, ...opts });
+    return applyMealHistory(base, { history, historyStatus: { status: "disabled" }, profile: mealProfile(profile), includeHabits, loggingMode, totals: mealTotals });
+  } finally { setTimeZone(old); }
+}
+const batch = (names, time = "22:00") => names.map(name => food(date, time, name, 100));
+test("normalization handles case and punctuation but not distinct preparations", () => {
+  assert.equal(normalizeFood("  PROTEIN–Shake  "), "protein shake");
+  assert.notEqual(normalizeFood("fried eggs"), normalizeFood("boiled eggs"));
+  assert.notEqual(normalizeFood("rice bowl"), normalizeFood("rice"));
+});
+
+test("late batch gets server-side warning, historical estimates, and unchanged totals", () => {
+  const records = batch(["Training bar", "PROTEIN-SHAKE", "Banana", "Apple", "Rice bowl", "Lentils", "Paneer", "Boiled eggs", "Dinner stew", "Unknown dish"]);
+  const result = phase2(records);
+  const day = result.days[0];
+  assert.equal(day.classification_status, "suspected_batch_logging");
+  assert.equal(day.requires_confirmation, true);
+  assert.equal(day.meals[0].category, "unclassified");
+  assert.equal(day.meals[0].baseline_category, "dinner");
+  assert.equal(day.totals.calories_kcal, 1000);
+  assert.deepEqual(day.categories.unclassified.totals, day.totals);
+  assert.equal(day.meals[0].entries.length, records.length);
+  assert.equal(day.meals[0].entries.every(e => e.timestamp === at(date, "22:00")), true);
+  const suggestions = day.reconstruction.suggestions;
+  const shake = suggestions.find(s => s.food === "PROTEIN-SHAKE");
+  assert.equal(shake.suggested_category, "breakfast");
+  assert.equal(shake.estimated_workout_context, "post_workout");
+  assert.equal(shake.original_timestamp, at(date, "22:00"));
+  assert.equal(shake.confidence, "medium");
+  assert.equal(suggestions.find(s => s.food === "Rice bowl").suggested_category, "lunch");
+  assert.equal(suggestions.find(s => s.food === "Unknown dish").suggested_category, null);
+  assert.ok(result.history.cohorts[0].food_habits.length);
+  assert.ok(result.history.cohorts[0].food_combinations.length);
+});
+
+test("partial-day batch detected with earlier normal meals preserved", () => {
+  const day = phase2([food(date, "09:10", "Protein shake", 400), ...batch(["Apple", "Rice bowl", "Lentils", "Paneer", "Dinner stew"])]).days[0];
+  assert.equal(day.classification_status, "suspected_batch_logging");
+  assert.equal(day.meals[0].category, "breakfast");
+  assert.equal(day.meals[0].provisional, true);
+  assert.equal(day.meals[1].category, "unclassified");
+  assert.equal(day.reconstruction.suggestions.length, 5);
+  assert.equal(day.totals.calories_kcal, 900);
+});
+
+test("ordinary restaurant dinner and late breakfast retain timestamp classification", () => {
+  const dinner = phase2([food(date, "09:10", "Breakfast", 400), ...batch(["Restaurant rice", "Curry", "Salad", "Bread", "Dessert", "Tea"])]).days[0];
+  assert.equal(dinner.classification_status, "no_batch_anomaly_detected");
+  assert.equal(dinner.meals.at(-1).category, "dinner");
+  const breakfast = phase2(batch(["Toast", "Tea", "Jam", "Fruit", "Yogurt", "Eggs"], "10:30"), {
+    sleep: [night(date, "09:45")], workouts: [], opts: { dayType: "flexible" },
+  }).days[0];
+  assert.equal(breakfast.meals[0].category, "breakfast");
+  assert.equal(breakfast.classification_status, "no_batch_anomaly_detected");
+});
+
+test("structural-only suspicion is possible, not proof; no fabricated estimates", () => {
+  const day = phase2(batch(["A", "B", "C", "D", "E", "F"]), { history: null }).days[0];
+  assert.equal(day.classification_status, "possible_batch_logging");
+  assert.equal(day.requires_confirmation, true);
+  assert.equal(day.reconstruction.suggestions.every(s => s.suggested_category === null), true);
+});
+
+test("ambiguous foods can use consistent pair evidence but conflicting pairs stay unresolved", () => {
+  const history = fixtureHistory({ varied: true });
+  let day = phase2(batch(["Protein shake", "Banana", "Rice bowl", "Lentils", "Dinner stew", "Paneer"]), { history }).days[0];
+  assert.equal(day.reconstruction.suggestions.find(s => s.food === "Banana").suggested_category, "breakfast");
+  assert.equal(day.reconstruction.suggestions.find(s => s.food === "Banana").evidence_type, "recurring_food_combination");
+  day = phase2(batch(["Protein shake", "Banana", "Apple", "Rice bowl", "Lentils", "Dinner stew", "Paneer"]), { history }).days[0];
+  assert.equal(day.reconstruction.suggestions.find(s => s.food === "Banana").suggested_category, null);
+});
+
+test("insufficient samples, mismatched routine or missing workout context do not infer historical categories", () => {
+  const names = ["Training bar", "Protein shake", "Rice bowl", "Lentils", "Paneer", "Dinner stew"];
+  for (const options of [
+    { history: fixtureHistory({ dates: historicalDays.slice(0, 4) }) },
+    { workouts: [], opts: { dayType: "flexible" } },
+    { opts: { unavailable: { workouts: "missing" } } },
+    { workouts: [exercise(date, "15:00", "16:00")] },
+  ]) {
+    const day = phase2(batch(names), options).days[0];
+    assert.equal(day.reconstruction.suggestions.find(s => s.food === "Protein shake").suggested_category, null);
+  }
+});
+
+test("truncated current nutrition and pre-cutoff timestamps do not trigger reconstruction", () => {
+  const names = ["Training bar", "Protein shake", "Rice bowl", "Lentils", "Paneer", "Dinner stew"];
+  const partial = phase2(batch(names), { opts: { truncated: ["nutrition"] } }).days[0];
+  assert.equal(partial.classification_status, "not_assessed_partial_nutrition");
+  assert.equal(partial.reconstruction, undefined);
+  const old = phase2(batch(names), { opts: { profile: { ...profile, reliable_from: at(date, "23:00") } } }).days[0];
+  assert.equal(old.meals[0].category, "unclassified");
+  assert.equal(old.reconstruction, undefined);
+});
+
+test("history ignores concentrated, unverified, and missing-sleep days", () => {
+  const d = historicalDays[0];
+  for (const baseline of [
+    run(d, routineFoods(d).map(p => ({ ...p, nutritionLog: { ...p.nutritionLog, interval: { startTime: at(d, "22:00") } } })), [night(d, "05:20")]),
+    run(d, routineFoods(d), []),
+    run(d, routineFoods(d), [night(d, "05:20")], [], { profile: { ...profile, reliable_from: null } }),
+  ]) {
+    const history = buildMealHistory(baseline, { start: d, end: d });
+    assert.equal(history.cohorts.size, 0);
+  }
+});
+
+test("MCP history reads only prior dates and fails safely if history is truncated", async () => {
+  const old = getTimeZone();
+  setTimeZone("Asia/Kolkata");
+  try {
+    let handler;
+    const calls = [];
+    const client = { listPoints: async (type, kind, s, e) => {
+      calls.push([type, kind, s, e]);
+      if (type === "nutrition-log" && e === date) return [food(date, "09:10", "Breakfast", 400)];
+      if (type === "nutrition-log") return Object.assign([], { truncated: true });
+      if (type === "sleep") return [night(date, "05:20")];
+      return [];
+    } };
+    registerTools({ registerTool(name, config, fn) {
+      if (name === "health_meal_analysis") { handler = fn; assert.equal(config.annotations.readOnlyHint, true); }
+    } }, { client, z, mealProfileJson: JSON.stringify(profile) });
+    const response = await handler({ start_date: date, end_date: date, history_days: 7 });
+    assert.ok(!response.isError);
+    const result = JSON.parse(response.content[0].text);
+    assert.equal(result.history.status, "unavailable_or_truncated");
+    assert.equal(result.days[0].meals[0].category, "breakfast");
+    assert.ok(calls.some(c => c[0] === "nutrition-log" && c[2] === addDays(date, -7) && c[3] === addDays(date, -1)));
+    calls.length = 0;
+    const disabled = JSON.parse((await handler({ start_date: date, end_date: date, history_days: 0 })).content[0].text);
+    assert.equal(disabled.history.status, "disabled");
+    assert.equal(calls.length, 3);
+  } finally { setTimeZone(old); }
+});
+
+test("explicit single-day logging mode supports small batches and genuine late dinners", () => {
+  const small = phase2(batch(["Protein shake", "Rice bowl"]), { loggingMode: "retrospective" }).days[0];
+  assert.equal(small.classification_status, "user_reported_retrospective_logging");
+  assert.equal(small.meals[0].category, "unclassified");
+  assert.deepEqual(small.reconstruction.suggestions.map(s => s.suggested_category), ["breakfast", "lunch"]);
+  const dinner = phase2(batch(["A", "B", "C", "D", "E", "F"]), { loggingMode: "recorded" }).days[0];
+  assert.equal(dinner.classification_status, "recorded_timestamps_requested");
+  assert.equal(dinner.meals[0].category, "dinner");
+  assert.equal(dinner.reconstruction, undefined);
+});
+
+test("sparse completed day reports limited recording without saying meals were skipped", () => {
+  const day = phase2([food(date, "09:10", "Protein shake", 400)]).days[0];
+  assert.equal(day.logging_coverage.status, "fewer_recorded_occasions_than_history");
+  assert.match(day.logging_coverage.note, /do not establish skipped meals/);
+});
+
+test("same-day duplicates cannot inflate five-distinct-day minimum", () => {
+  const dates = historicalDays.slice(0, 4);
+  const history = fixtureHistory({ dates, extra: dates.flatMap(d => [food(d, "09:10", "Protein shake", 100), food(d, "09:10", "Protein shake", 100)]) });
+  const day = phase2(batch(["Protein shake", "Rice bowl", "Lentils", "Paneer", "Boiled eggs", "Dinner stew"]), { history }).days[0];
+  assert.equal(day.reconstruction.suggestions.find(s => s.food === "Protein shake").suggested_category, null);
+});
+
+test("MCP passes requested prior reliable history through to reconstruction", async () => {
+  const old = getTimeZone(); setTimeZone("Asia/Kolkata");
+  try {
+    let handler;
+    const calls = [];
+    const client = { listPoints: async (type, kind, s, e) => {
+      calls.push([type, s, e]);
+      const isTarget = e === date;
+      if (type === "nutrition-log") return isTarget ?
+        batch(["Protein shake", "Banana", "Rice bowl", "Lentils", "Paneer", "Dinner stew"]) : historicalDays.flatMap(d => routineFoods(d));
+      if (type === "sleep") return isTarget ? [night(date, "05:20")] : historicalDays.map(d => night(d, "05:20"));
+      return isTarget ? [exercise(date, "07:00", "08:45")] : historicalDays.map(d => exercise(d, "07:00", "08:45"));
+    } };
+    registerTools({ registerTool(name, config, fn) { if (name === "health_meal_analysis") handler = fn; } }, { client, z, mealProfileJson: JSON.stringify(profile) });
+    const response = await handler({ start_date: date, end_date: date, include_habits: true });
+    assert.ok(!response.isError, response.content[0].text);
+    const parsed = JSON.parse(response.content[0].text);
+    assert.equal(parsed.history.status, "available");
+    assert.equal(parsed.days[0].classification_status, "suspected_batch_logging");
+    assert.ok(calls.some(c => c[0] === "nutrition-log" && c[1] === "2026-12-01" && c[2] === addDays(date, -1)));
+    const invalid = await handler({ start_date: addDays(date, -1), end_date: date, logging_mode: "retrospective" });
+    assert.ok(invalid.isError);
+  } finally { setTimeZone(old); }
+});
+
+test("ambiguous duplicated foods are not assigned repeatedly using a single partner", () => {
+  const day = phase2(batch(["Protein shake", "Banana", "Banana", "Rice bowl", "Lentils", "Dinner stew"]), {
+    history: fixtureHistory({ varied: true }),
+  }).days[0];
+  assert.equal(day.reconstruction.suggestions.filter(s => s.food === "Banana").every(s => s.suggested_category === null), true);
 });

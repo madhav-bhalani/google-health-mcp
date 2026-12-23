@@ -42,6 +42,41 @@ Example with fictional preferences:
 
 A single-user deployment can pass the profile to the deployed Worker using `npx wrangler secret put MEAL_PROFILE_JSON`. Do not include private schedule contents in command arguments or source control.
 
+## Phase 2: historical patterns and retrospective logging
+
+The default analysis also requests up to 30 preceding calendar days (before the *first* requested date). Use `history_days: 0` to disable the additional history reads, or 1–60 to change the window. The default requires an explicit `reliable_from` cutoff; without one, historical learning is disabled. It may take several weeks to accumulate enough trustworthy examples. This is read-only, on-demand inference: nothing is saved in KV, written to Google Health, or sent to another AI service.
+
+Set `include_habits: true` to include summaries of recurring foods and food combinations with their typical time windows, inferred categories, and distinct-day counts (up to 50 foods and 25 combinations per cohort). Example:
+
+```json
+{
+  "start_date": "2026-12-21",
+  "end_date": "2026-12-21",
+  "history_days": 30,
+  "include_habits": true
+}
+```
+
+### Historical evidence and safeguards
+
+- Separate cohorts by configured office/flexible routine and presence/absence of a recorded qualifying workout. These are not verified office attendance or proof of rest. Historical days use their configured routine, not the target day's override.
+- Learn only from earlier days with a main sleep, reliable configured timestamps, at least three recorded occasions spread over at least four hours, and no overwhelmingly concentrated recording window. Exclude dense groups of four or more distinct foods recorded within ten minutes from historical evidence; ordinary meals may also meet that criterion, so coverage is deliberately conservative. Low-confidence or unclassified observations cannot establish habits, and competing labels/times weaken evidence.
+- Normalize Unicode, case, punctuation and spacing; do not fuzzy-merge different foods or preparations. A food or pair needs at least five matching distinct days, at least 70% consistency among days the food was observed (or both members of the pair were observed), and a consistent window of no more than 90 minutes. Repeated entries on one day do not increase day support. Recurring pairs come from previously grouped occasions, not verified co-consumption. Conflicting patterns stay unresolved.
+- A historical window must be compatible with the target's recorded wake time, workout context and, for reconstruction, the original log time. History never overrides a normally timestamped meal; compatible evidence may appear as a `historical_hint` on low-confidence meals.
+- If a historical source fails or is truncated, the tool keeps normal current-date analysis, marks history unavailable and does not reconstruct from incomplete history. Current missing sleep/workout context also prevents history-based estimates. A truncated current nutrition response prevents anomaly assessment.
+
+### Batch detection and reconstruction
+
+If you explicitly tell Baymax that all of a single day's entries were logged retrospectively, it can rerun with `logging_mode: "retrospective"` even when the automatic detector misses a small batch. If you instead confirm the timestamps are accurate (e.g. a real late dinner), use `logging_mode: "recorded"` to suppress the automatic batch warning. These per-call overrides never change the original data, reliability cutoff or future analyses; use them only after user confirmation. Default `"auto"` is unchanged.
+
+The detector searches for groups of at least four distinct named foods logged within ten elapsed minutes (including partial-day batches). It reports `suspected_batch_logging` when foods point to at least two historical meal/workout contexts and at least two distinct foods are more than 90 minutes outside their typical windows. Without such evidence, the conservative structural fallback reports `possible_batch_logging` only when all returned food entries are in one late cluster with at least six distinct foods and at least eight hours since recorded wake-up. This can still be a real late meal; it is not proof of retrospective logging.
+
+Affected timestamp groups are returned as provisional `unclassified` meals rather than silently treated as dinner. `baseline_category` preserves the original rule-based label for comparison. Other categories on that day remain provisional because the sequence may be incomplete. `requires_confirmation` instructs the connected AI to ask the user to clarify the proposed reconstruction.
+
+`reconstruction.suggestions` references original entries by zero-based meal/entry indices and provides the proposed category, medium or low confidence, observed-day support and **historical** time window, or an unresolved result. `suggested_occasions` groups compatible estimates using intersecting time windows and the same category/workout context. Never add suggestions to daily totals: their source entries are already included among the recorded meals. No actual consumption timestamps are recovered or invented.
+
+`logging_coverage` describes returned records and compares recorded occasion counts with similar eligible past days when a completed day is available. An unusually sparse logging day is not proof of a missed meal. Smaller or less distinctive batches may go undetected; a large genuine meal may be flagged. The thresholds are conservative heuristics, not calibrated probabilities. They should be evaluated with real logs before relying on inferred classifications.
+
 ## Reading the results
 
 - `days[].wake_time` comes only from main sleep. A missing main sleep stays null.
@@ -52,4 +87,4 @@ A single-user deployment can pass the profile to the deployed Worker using `npx 
 - `unassigned_entries` holds returned records without usable timestamps. These cannot safely be assigned to any day's totals.
 - Daily totals here are sums of returned individual logs and may differ from the API's official daily rollups. Check coverage, truncation and the original nutrition tool before using them as complete totals.
 
-This classifier does not track calendar holidays, learn from past corrections, store manual overrides, predict future workouts or reconstruct consumption times that FoodNoms or another app replaced. It is designed to help organize food logs and is not dietary or medical advice.
+This classifier does not automatically track calendar holidays, persist corrections or manual overrides, predict future workouts, or recover exact consumption times that FoodNoms or another app replaced. It is designed to help organize food logs and is not dietary or medical advice.

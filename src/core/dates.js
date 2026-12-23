@@ -1,10 +1,12 @@
 // Civil-date helpers (YYYY-MM-DD strings, no time zone surprises).
 
 let TIME_ZONE = "Europe/Warsaw";
+let localFormatter;
 /** Time zone used for "today" and for displaying local times (IANA name). */
 export function setTimeZone(tz) {
   if (tz) {
     new Intl.DateTimeFormat("en-US", { timeZone: tz }); // throws on an invalid zone
+    if (TIME_ZONE !== tz) localFormatter = undefined;
     TIME_ZONE = tz;
   }
 }
@@ -37,12 +39,11 @@ export function civilToString(c) {
 /** RFC 3339 instant -> local "YYYY-MM-DD HH:MM" in TIME_ZONE */
 export function localTime(iso) {
   if (!iso) return undefined;
-  const p = Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone: TIME_ZONE,
-      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]),
-  );
+  localFormatter ||= new Intl.DateTimeFormat("en-GB", {
+    timeZone: TIME_ZONE,
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  const p = Object.fromEntries(localFormatter.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 

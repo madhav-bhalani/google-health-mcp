@@ -17,7 +17,7 @@ import { registerTools } from "../core/tools.js";
 import { GoogleHandler } from "./google-handler.js";
 import { refreshGoogleToken } from "./google.js";
 
-const VERSION = "1.4.0"; // x-release-please-version
+const VERSION = "1.5.0"; // x-release-please-version
 const REAUTH_HINT = "Reconnect the Google Health connector in Claude (Settings → Connectors → Google Health → Disconnect, then Connect)";
 
 // Google access tokens cached per user for the life of this isolate (never persisted).

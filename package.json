@@ -1,6 +1,6 @@
 {
   "name": "@stasnowaczyk/google-health-mcp",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Unofficial MCP server for Google Health API data (Fitbit, Pixel Watch): sleep, HRV, resting HR, activity and more, for Claude. Runs locally (Claude Desktop) or on Cloudflare Workers (Claude web + mobile).",
   "mcpName": "io.github.stasnowaczyk/google-health-mcp",
   "type": "module",

@@ -3,6 +3,7 @@
 
 import { resolveRange, today, addDays, localMidnightIso, localTime, getTimeZone } from "./dates.js";
 import { assessReadiness, MIN_BASELINE_DAYS } from "./readiness.js";
+import { analyzeMeals, mealProfile } from "./meals.js";
 import { clean, payload, formatSleep, formatRollup, formatWorkout, parseTcxRoute, dailyDate, num, round } from "./format.js";
 
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 1) }] });
@@ -14,7 +15,7 @@ const fail = (e) => ({ isError: true, content: [{ type: "text", text: e?.message
  * @param opts.z              zod
  * @param opts.connectionInfo async () => extra fields for health_connection_status
  */
-export function registerTools(server, { client, z, connectionInfo = async () => ({}) }) {
+export function registerTools(server, { client, z, connectionInfo = async () => ({}), mealProfileJson }) {
   const TIME_ZONE = getTimeZone();
   const range = {
     start_date: z.string().optional().describe("First day, YYYY-MM-DD (inclusive). Default: 6 days before end_date."),
@@ -467,6 +468,41 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
     async ({ start_date, end_date, include_meals }) => {
       const [s, e] = resolveRange(start_date, end_date, { maxDays: 90 });
       return { range: [s, e], ...(await nutritionData(s, e, include_meals)) };
+    },
+  );
+
+  tool(
+    "health_meal_analysis",
+    "Infer personal meal categories from logged food timestamps, main sleep wake time, recorded workouts and meal sequence. Returns grouped meals, original categories, workout context, nutritional sums and coverage. Categories are estimates; today can change as records sync. Default today, up to 14 days. Use day_type flexible for holidays or outings; does not modify Google Health.",
+    {
+      start_date: z.iso.date().optional().describe("First day, YYYY-MM-DD inclusive. Defaults to end_date."),
+      end_date: z.iso.date().optional().describe("Last day, YYYY-MM-DD inclusive. Defaults to today."),
+      day_type: z.enum(["auto", "office", "flexible"]).optional().describe("Auto uses configured office weekdays; flexible for holidays or irregular routines."),
+    },
+    async ({ start_date, end_date, day_type }) => {
+      const dateSchema = z.iso.date();
+      if (start_date !== undefined) dateSchema.parse(start_date);
+      if (end_date !== undefined) dateSchema.parse(end_date);
+      const [s, e] = resolveRange(start_date, end_date, { defaultDays: 1, maxDays: 14 });
+      const profile = mealProfile(mealProfileJson);
+      const results = await settle([
+        ["nutrition", () => client.listPoints("nutrition-log", "session", s, e)],
+        ["sleep", () => client.listPoints("sleep", "sleep", s, e, { pageSize: 25 })],
+        ["workouts", () => client.listPoints("exercise", "session", addDays(s, -1), e, { pageSize: 25 })],
+      ]);
+      if (!Array.isArray(results.nutrition)) throw new Error(results.nutrition.error || "Nutrition records unavailable.");
+      const unavailable = Object.fromEntries(Object.entries(results).filter(([, value]) => !Array.isArray(value)).map(([k, v]) => [k, v.error || "Data unavailable"]));
+      const truncated = Object.entries(results).filter(([, value]) => value?.truncated === true).map(([k]) => k);
+      return {
+        range: [s, e],
+        time_zone: TIME_ZONE,
+        ...analyzeMeals({
+          nutrition: results.nutrition,
+          sleep: Array.isArray(results.sleep) ? results.sleep : [],
+          workouts: Array.isArray(results.workouts) ? results.workouts : [],
+          start: s, end: e, profile, dayType: day_type, unavailable, truncated,
+        }),
+      };
     },
   );
 

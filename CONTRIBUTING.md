@@ -12,7 +12,7 @@ Thanks for helping. Bug reports, fixes and new tools are all welcome.
 
 ```bash
 npm install
-npm test            # unit tests (Node >= 20)
+npm test            # unit tests and a local sign-in to the Worker (Node >= 22.19)
 npm run dev         # remote Worker locally on http://localhost:8788
 ./health setup      # local mode for Claude Desktop (macOS)
 ```

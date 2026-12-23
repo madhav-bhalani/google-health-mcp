@@ -11,7 +11,11 @@ test("resolveRange rejects impossible dates at either end of a range", () => {
 
 test("resolveRange validates the end date before deriving the start", () => {
   assert.throws(() => resolveRange(undefined, "bad-date"), /YYYY-MM-DD/);
-  assert.throws(() => resolveRange("", "2026-03-01"), /YYYY-MM-DD/);
+});
+
+test("resolveRange treats an empty date as not provided", () => {
+  assert.deepEqual(resolveRange("", "2026-03-01"), ["2026-02-23", "2026-03-01"]);
+  assert.deepEqual(resolveRange("", ""), resolveRange());
 });
 
 test("resolveRange accepts leap days and keeps the inclusive default range", () => {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, daysBetween, resolveRange, localMidnightIso, civilToString } from "../src/core/dates.js";
+import { addDays, daysBetween, resolveRange, localMidnightIso, civilToString, getTimeZone, setTimeZone } from "../src/core/dates.js";
 import { formatSleep, formatRollup, formatWorkout } from "../src/core/format.js";
 
 test("date helpers", () => {
@@ -11,6 +11,19 @@ test("date helpers", () => {
   assert.equal(localMidnightIso("2026-12-10"), "2026-12-10T00:00:00+01:00");
   assert.equal(localMidnightIso("2026-07-19"), "2026-07-19T00:00:00+02:00");
   assert.equal(civilToString({ year: 2026, month: 1, day: 5 }), "2026-01-05");
+});
+
+test("local midnight is right on the days the clocks change", (t) => {
+  const zone = getTimeZone();
+  t.after(() => setTimeZone(zone));
+  assert.equal(localMidnightIso("2026-03-29"), "2026-03-29T00:00:00+01:00");
+  assert.equal(localMidnightIso("2026-10-25"), "2026-10-25T00:00:00+02:00");
+  setTimeZone("America/New_York");
+  assert.equal(localMidnightIso("2026-03-08"), "2026-03-08T00:00:00-05:00");
+  assert.equal(localMidnightIso("2026-11-01"), "2026-11-01T00:00:00-04:00");
+  setTimeZone("Australia/Sydney");
+  assert.equal(localMidnightIso("2026-10-04"), "2026-10-04T00:00:00+10:00");
+  assert.equal(localMidnightIso("2026-04-05"), "2026-04-05T00:00:00+11:00");
 });
 
 test("sleep formatting", () => {
@@ -58,4 +71,8 @@ test("parseTcxRoute summarises a GPS track", async () => {
   assert.equal(r.elevation_gain_m, 15);
   assert.deepEqual(r.bounds, { south: 54.5, west: 18.5, north: 54.52, east: 18.53 });
   assert.equal(parseTcxRoute("<Track></Track>").points, 0);
+  // Without altitude in the track the climb is unknown, not 0 m.
+  const flat = parseTcxRoute(tp("2026-12-06T09:00:00Z", 54.5, 18.5, "", 0) + tp("2026-12-06T09:05:00Z", 54.51, 18.52, "", 1000));
+  assert.equal(flat.points, 2);
+  assert.equal(flat.elevation_gain_m, undefined);
 });

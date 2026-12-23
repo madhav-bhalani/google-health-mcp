@@ -50,6 +50,9 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
     return pts.map((p) => formatSleep(p, { timeline })).sort((a, b) => (a.end < b.end ? -1 : 1));
   }
 
+  // Google sets mainSleep to true on one sleep per day and leaves it out for naps.
+  const isMainNight = (n) => n.main_sleep === true && typeof n.asleep_min === "number";
+
   async function hrvData(s, e) {
     const pts = await client.listPoints("daily-heart-rate-variability", "daily", s, e);
     return pts
@@ -260,6 +263,7 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
         spo2: Array.isArray(r.spo2) ? r.spo2[0] ?? null : r.spo2,
         breathing_rate: Array.isArray(r.breathing) ? r.breathing[0] ?? null : r.breathing,
         activity: r.activity?.days ? r.activity.days[0] ?? null : r.activity,
+        activity_unavailable: r.activity?.unavailable,
         note: "Sleep is assigned to the day you woke up. Null means no data synced for that day yet.",
       };
     },
@@ -267,7 +271,7 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
 
   tool(
     "health_readiness",
-    "Training readiness for a day: compares today's HRV and resting heart rate with your own 28-day baseline and last night's sleep with your usual, then gives a verdict (hard_ok, easy, rest) with plain-language reasons. Use for 'should I train hard today / am I recovered'. Rule-based on your personal baselines, not medical advice; needs about a week of data to work.",
+    "Training readiness for a day: compares today's HRV and resting heart rate with your own 28-day baseline and last night's sleep with your usual, then gives a verdict (hard_ok, easy, rest, or unknown when data is missing) with plain-language reasons. Use for 'should I train hard today / am I recovered'. Rule-based on your personal baselines, not medical advice; needs about a week of data to work.",
     { date: z.string().optional().describe(`Day to assess, YYYY-MM-DD. Default: today (${TIME_ZONE}).`) },
     async ({ date }) => {
       const [d] = resolveRange(date, date, { defaultDays: 1 });
@@ -279,7 +283,7 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
       const rows = (x) => (Array.isArray(x) ? x : []);
       const todayVal = (xs, k) => rows(xs).find((x) => x.date === d)?.[k] ?? null;
       const history = (xs, k) => rows(xs).filter((x) => x.date < d && typeof x[k] === "number").map((x) => x[k]);
-      const mainSleep = rows(r.sleep).filter((n) => n.main_sleep !== false && typeof n.asleep_min === "number");
+      const mainSleep = rows(r.sleep).filter(isMainNight);
       const sleepDate = (n) => (n.end || "").slice(0, 10);
       const lastNight = mainSleep.filter((n) => sleepDate(n) === d).pop();
       const result = assessReadiness({
@@ -308,8 +312,11 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
     async ({ start_date, end_date, include_timeline }) => {
       const [s, e] = resolveRange(start_date, end_date);
       const nights = await sleepData(s, e, include_timeline);
-      const main = nights.filter((n) => n.main_sleep !== false && typeof n.asleep_min === "number");
-      const avg = (k) => (main.length ? round(main.reduce((a, n) => a + (n[k] || 0), 0) / main.length, 0) : undefined);
+      const main = nights.filter(isMainNight);
+      const avg = (k) => {
+        const values = main.map((night) => night[k]).filter(Number.isFinite);
+        return values.length ? round(values.reduce((sum, value) => sum + value, 0) / values.length, 0) : undefined;
+      };
       return { range: [s, e], nights, averages_main_sleep: main.length ? { asleep_min: avg("asleep_min"), efficiency_pct: avg("efficiency_pct"), nights: main.length } : undefined };
     },
   );
@@ -528,12 +535,19 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
     },
     async ({ data_type, start_date, end_date, limit = 100 }) => {
       const [s, e] = resolveRange(start_date, end_date, { maxDays: 90 });
-      const pts = await client.listPoints(data_type, DATA_TYPES[data_type], s, e, { maxPages: 5 });
-      const rows = pts.map((p) => {
+      const pts = await client.listPoints(data_type, DATA_TYPES[data_type], s, e, { pageSize: 10000, maxItems: limit });
+      const records = pts.slice(0, limit).reverse().map((p) => {
         const v = payload(p, data_type.replace(/-([a-z])/g, (_, c) => c.toUpperCase()));
         return clean(strip(v, ["waveformSamples"]));
       });
-      return { data_type, range: [s, e], total: rows.length, records: rows.slice(-limit) };
+      return {
+        data_type,
+        range: [s, e],
+        ...(pts.truncated
+          ? { note: "Google has more data in this range than was read. Use a shorter date range or a higher limit to get the rest." }
+          : { total: pts.length }),
+        records,
+      };
     },
   );
 

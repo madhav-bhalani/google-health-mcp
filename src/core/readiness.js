@@ -9,6 +9,7 @@ const sd = (xs) => {
   return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1));
 };
 const r1 = (x) => Math.round(x * 10) / 10;
+const hm = (min) => `${Math.floor(Math.round(min) / 60)} h ${Math.round(min) % 60} min`;
 
 /** Minimum days of history before a baseline is trusted. */
 export const MIN_BASELINE_DAYS = 7;
@@ -53,23 +54,30 @@ export function assessReadiness({ hrv, hrvHistory = [], rhr, rhrHistory = [], sl
     const usual = sleepHistory.length >= 3 ? mean(sleepHistory) : null;
     const short = sleepMin < 360 || (usual !== null && sleepMin < usual - 60);
     signals.sleep = { asleep_min: sleepMin, usual_min: usual === null ? null : Math.round(usual), status: short ? "short" : "ok" };
-    const h = `${Math.floor(sleepMin / 60)} h ${sleepMin % 60} min`;
-    if (short) { flags.push("sleep_short"); reasons.push(`You slept ${h}${usual !== null ? `, about ${Math.round((usual - sleepMin) / 60 * 10) / 10} h less than usual` : ""}.`); }
-    else reasons.push(`You slept ${h}${usual !== null ? ` (usual ${Math.floor(usual / 60)} h ${Math.round(usual % 60)} min)` : ""}.`);
+    if (short) flags.push("sleep_short");
+    const lessH = short && usual !== null ? r1((usual - sleepMin) / 60) : 0;
+    reasons.push(`You slept ${hm(sleepMin)}${lessH > 0 ? `, about ${lessH} h less than usual` : usual !== null ? ` (usual ${hm(usual)})` : ""}.`);
   }
 
+  const missing = [
+    !signals.hrv && "HRV",
+    !signals.resting_hr && "resting heart rate",
+    !signals.sleep && "last night's sleep",
+  ].filter(Boolean);
+  if (missing.length) reasons.push(`Not enough data for: ${missing.join(", ")}.`);
   const known = Object.keys(signals).length;
   let verdict;
   if (!signals.hrv && !signals.resting_hr) verdict = "unknown";
   else if ((flags.includes("hrv_low") && flags.includes("rhr_elevated")) || (flags.length >= 2)) verdict = "rest";
   else if (flags.length === 1) verdict = "easy";
+  else if (missing.length) verdict = "unknown"; // one good signal is not a go-ahead
   else verdict = "hard_ok";
 
   const advice = {
     hard_ok: "Recovered: a hard or long session is fine today.",
     easy: "Partly recovered: keep it easy or moderate today (zone 2, technique, mobility).",
     rest: "Under-recovered: rest or very light movement today, and prioritise sleep tonight.",
-    unknown: "Not enough data yet: wear the device overnight for at least a week to build a baseline.",
+    unknown: "Not enough data for a call today. It needs last night's sleep, HRV and resting heart rate, plus at least a week of history.",
   }[verdict];
 
   return {

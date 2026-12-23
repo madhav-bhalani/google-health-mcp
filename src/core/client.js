@@ -93,8 +93,11 @@ export function createClient({ getAccessToken, reauthHint }) {
     return `${field} >= "${start}" AND ${field} < "${endExclusive}"`;
   }
 
-  /** De-duplicated data points (reconcile) for civil dates [start, end] inclusive. */
-  async function listPoints(type, kind, start, end, { maxPages = 20, pageSize } = {}) {
+  /**
+   * De-duplicated data points (reconcile) for civil dates [start, end] inclusive, newest first.
+   * Stops at maxPages or once it has maxItems; `truncated` on the result says whether more were left.
+   */
+  async function listPoints(type, kind, start, end, { maxPages = 20, maxItems = Infinity, pageSize } = {}) {
     const out = [];
     let pageToken;
     for (let i = 0; i < maxPages; i++) {
@@ -103,8 +106,9 @@ export function createClient({ getAccessToken, reauthHint }) {
       });
       out.push(...(data.dataPoints || []));
       pageToken = data.nextPageToken;
-      if (!pageToken) break;
+      if (!pageToken || out.length >= maxItems) break;
     }
+    out.truncated = Boolean(pageToken);
     return out;
   }
 

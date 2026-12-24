@@ -40,6 +40,50 @@ const apply=(f,p,confirmed=true)=>f.invoke("health_memory_apply",{confirmation_t
 const analyze=f=>f.invoke("health_meal_analysis",{start_date:date,end_date:date,history_days:0});
 const habit={type:"food_habit",food:"Toast",category:"morning_snack",start_time:"10:00",end_time:"11:00",effective_from:date};
 
+test("proactive memory guidance is discoverable and a tentative weekend plan remains read-only until approved",async()=>{
+  const f=fixture();
+  const description=f.configs.health_memory_preview.description;
+  assert.match(description,/Proactively offer to remember/);
+  assert.match(description,/even if the user only informs you/);
+  assert.match(description,/Clarify missing dates/);
+  assert.match(description,/omit an uncertain workout plan/);
+  assert.match(description,/explicit confirmation in a new user message/);
+  assert.match(f.configs.health_meal_analysis.description,/proactively offer to remember it/);
+  assert.match(f.configs.health_memory_get.description,/avoid offering to save information already stored/);
+  for(const name of ["health_memory_get","health_memory_preview","health_memory_apply"]){
+    assert.match(f.configs[name].description,/Baymax's memory/);
+    assert.match(f.configs[name].description,/does not authorize saving to the AI client's memory/);
+  }
+  assert.match(f.configs.health_meal_analysis.description,/Baymax's memory, not the AI client's memory/);
+  const localTools={};
+  registerTools({registerTool(name,config){localTools[name]=config;}},{z,client:{}});
+  assert.doesNotMatch(localTools.health_meal_analysis.description,/health_memory_preview/);
+
+  // Synthetic structured proposal for a user-stated upcoming unusual routine.
+  // No assumption of a workout break or already retrospective logging.
+  const change={type:"day_override",start_date:"2027-01-10",end_date:"2027-01-12",
+    lifestyle_context:{activities:["social_outings"],meal_schedule:"irregular",logging_expectation:"may_be_incomplete"}};
+  const preview=await propose(f,change);
+  assert.equal(preview.status,"preview_only");
+  assert.deepEqual(preview.proposal,change);
+  assert.equal(preview.requires_confirmation,true);
+  assert.match(preview.note,/Baymax's memory/);
+  assert.match(preview.note,/Nothing has been saved yet/);
+  assert.equal(f.kv.writes.length,0);
+  assert.deepEqual((await f.invoke("health_memory_get")).records,[]);
+  assert.ok((await apply(f,preview,false)).error);
+  assert.equal(f.kv.writes.length,0);
+  const saved=await apply(f,preview);
+  assert.equal(saved.status,"saved");
+  assert.match(saved.note,/Baymax's memory/);
+  const duplicate=await propose(f,change);
+  assert.equal(duplicate.status,"already_saved");
+  assert.equal(duplicate.requires_confirmation,false);
+  assert.equal(duplicate.confirmation_token,undefined);
+  assert.match(duplicate.note,/Baymax's memory/);
+  assert.equal(f.kv.writes.length,1);
+});
+
 test("preview has no writes; apply requires confirmation, is account-bound and idempotent",async()=>{
   const f=fixture(), other=fixture({kv:f.kv,userId:"other"});
   const p=await propose(f,habit);

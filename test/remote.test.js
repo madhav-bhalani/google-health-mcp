@@ -155,6 +155,9 @@ test("signing in gives the client a token that works on /mcp", async () => {
     protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" },
   });
   assert.equal(init.result.serverInfo.name, "google-health");
+  assert.match(init.result.instructions, /Proactively offer to remember/);
+  assert.match(init.result.instructions, /explicit confirmation in a new user message before calling health_memory_apply/);
+  assert.match(init.result.instructions, /Distinguish Baymax's memory from the AI client's own memory/);
 
   const { result: { tools } } = await mcp(access_token, "tools/list", {});
   assert.ok(tools.some((t) => t.name === "health_sleep"));
@@ -167,6 +170,11 @@ test("signing in gives the client a token that works on /mcp", async () => {
   // Exercise actual Worker bindings and SDK tool serialization, not just
   // mocked tool handlers. All data/keys are synthetic; Google is stubbed.
   assert.ok(tools.some(t=>t.name==="health_memory_apply"&&t.annotations.readOnlyHint===false));
+  const previewTool = tools.find(t=>t.name==="health_memory_preview");
+  assert.equal(previewTool.annotations.readOnlyHint,true);
+  assert.match(previewTool.description,/even if the user only informs you/);
+  assert.match(previewTool.description,/explicit confirmation in a new user message/);
+  assert.match(previewTool.description,/Would you like Baymax to remember this/);
   const memoryCall=async(name,args)=>{
     const res=await mcp(access_token,"tools/call",{name,arguments:args});
     assert.ok(!res.result?.isError,JSON.stringify(res));

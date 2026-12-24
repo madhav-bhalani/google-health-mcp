@@ -100,7 +100,7 @@ sequenceDiagram
 | `health_nutrition_and_hydration` | Logged food and water: daily calories, macros and water, optionally each meal |
 | `health_meal_analysis` | Inferred meal groups and macro totals using logged food times, main sleep, workouts and historical patterns; flags suspected batch logs and suggests provisional reconstruction ([configuration](docs/meal-analysis.md)) |
 | `health_memory_get` | Inspect optional remote-only personal memories and correction dates ([setup](docs/baymax-memory.md)) |
-| `health_memory_preview` | Preview a proposed save/deletion without writing; requires explicit user confirmation before apply |
+| `health_memory_preview` | Proactively offer useful user-stated personalization or preview a requested deletion without writing; requires explicit confirmation of the preview before apply |
 | `health_memory_apply` | Apply a confirmed change to private KV only; never writes Google Health |
 | `health_blood_glucose` | Blood glucose readings (mg/dL and mmol/L) with meal timing |
 | `health_heart_rhythm` | ECG results and irregular rhythm notifications (device-reported, not a diagnosis) |

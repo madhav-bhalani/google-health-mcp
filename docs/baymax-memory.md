@@ -20,6 +20,24 @@ The default Wrangler configuration declares an empty separate namespace for auto
 
 The connected model must show the preview and wait for an explicit user response before every change, including deletions. If the user modifies the proposal, prepare a fresh preview. MCP clients may additionally require permission for writable tools. **The server validates and binds the proposed operation but cannot prove the model actually received a human response.** For an independently enforced human approval guarantee, disable writes or add a separate trusted approval interface (not included here). Never authorize a write based solely on inferred history or a tool-generated estimate.
 
+### Proactive memory suggestions
+
+When memory is enabled, the Worker advertises memory-discovery guidance in its MCP initialization instructions and tool descriptions. The connected model should offer to remember useful user-stated information even if the user has not explicitly said “remember.” The server does not receive the conversation or run a background memory detector; it validates only the structured proposals the client sends. Model compliance varies by client.
+
+| User tells the model | Expected behavior |
+| --- | --- |
+| “That fruit was part of breakfast, not a snack.” | Offer an exact entry or meal-group correction after identifying the source entries. |
+| “I usually eat oats for breakfast between 8 and 9.” | Offer a recurring food habit; clarify any missing effective dates or scope. |
+| “Next weekend I may eat irregularly and forget to log meals.” | Offer a dated lifestyle plan with possible incomplete logging; confirm inclusive dates, without assuming retrospective logging or a workout break. |
+| “What if I changed my office hours?” | Do not propose a hypothetical change as a memory. |
+| “How many calories are in oats?” | Do not propose a memory. |
+
+Check existing memory when relevant and avoid duplicate suggestions. If the preview returns `already_saved`, no confirmation or write is needed. Respect a declined proposal; do not repeatedly ask about the same information. If the user requests deletion, preview it and obtain confirmation just like any other change. Merely telling the model a preference, asking it to remember, or confirming a meal estimate is not approval of an exact memory preview. Nothing is written until the separate confirmation and apply step. If a five-minute token expires, preview again and obtain fresh confirmation.
+
+Always identify the memory owner in user-facing messages: “Would you like Baymax to remember this?”, “This is a proposed change to Baymax's memory; nothing has been saved yet”, or, after successful apply, “Saved to Baymax's memory.” Use the same distinction when reading, updating, deleting, declining or reporting an error. Baymax's memory is separate from the AI client's native memory and current conversation context. Consent for one memory system is not consent for the other. Avoid ambiguous wording such as “I'll remember that.”
+
+After deploying a guidance change, refresh or reconnect the MCP client and start a fresh conversation to test it. If a client ignores the initialization instructions or tool descriptions, add equivalent guidance to that client's custom instructions when available. There is no guarantee that every model will proactively call the tools.
+
 ### Supported proposals
 
 | Type | Fields and behavior |

@@ -44,7 +44,7 @@ A single-user deployment can pass the profile to the deployed Worker using `npx 
 
 ## Phase 2: historical patterns and retrospective logging
 
-The default analysis also requests up to 30 preceding calendar days (before the *first* requested date). Use `history_days: 0` to disable the additional history reads, or 1–60 to change the window. The default requires an explicit `reliable_from` cutoff; without one, historical learning is disabled. It may take several weeks to accumulate enough trustworthy examples. This is read-only, on-demand inference: nothing is saved in KV, written to Google Health, or sent to another AI service.
+The default analysis also requests up to 30 preceding calendar days (before the *first* requested date). Use `history_days: 0` to disable the additional history reads, or 1–60 to change the window. The default requires an explicit `reliable_from` cutoff; without one, historical learning is disabled. It may take several weeks to accumulate enough trustworthy examples. This is read-only, on-demand inference: the analysis never writes KV or Google Health. Optional [Baymax Memory](baymax-memory.md) can supply separately user-approved corrections and preferences. Historical suggestions are never automatically saved.
 
 Set `include_habits: true` to include summaries of recurring foods and food combinations with their typical time windows, inferred categories, and distinct-day counts (up to 50 foods and 25 combinations per cohort). Example:
 
@@ -77,6 +77,10 @@ Affected timestamp groups are returned as provisional `unclassified` meals rathe
 
 `logging_coverage` describes returned records and compares recorded occasion counts with similar eligible past days when a completed day is available. An unusually sparse logging day is not proof of a missed meal. Smaller or less distinctive batches may go undetected; a large genuine meal may be flagged. The thresholds are conservative heuristics, not calibrated probabilities. They should be evaluated with real logs before relying on inferred classifications.
 
+### Optional temporary lifestyle context
+
+With remote memory enabled, user-confirmed date-specific lifestyle plans can select a flexible routine, limit ordinary historical comparisons on atypical days, and suppress sparse-day comparisons when logging may be incomplete. These are plans, not recorded observations. The classifier still returns the recorded workout, sleep and nutrition data and can flag structural batch logging. See [Baymax Memory](baymax-memory.md#temporary-lifestyle-context).
+
 ## Reading the results
 
 - `days[].wake_time` comes only from main sleep. A missing main sleep stays null.
@@ -87,4 +91,4 @@ Affected timestamp groups are returned as provisional `unclassified` meals rathe
 - `unassigned_entries` holds returned records without usable timestamps. These cannot safely be assigned to any day's totals.
 - Daily totals here are sums of returned individual logs and may differ from the API's official daily rollups. Check coverage, truncation and the original nutrition tool before using them as complete totals.
 
-This classifier does not automatically track calendar holidays, persist corrections or manual overrides, predict future workouts, or recover exact consumption times that FoodNoms or another app replaced. It is designed to help organize food logs and is not dietary or medical advice.
+This classifier does not automatically track calendar holidays, predict future workouts, or recover exact consumption times that FoodNoms or another app replaced. Optional remote memory can retain explicitly approved corrections and date overrides, while the default classifier remains stateless. It is designed to help organize food logs and is not dietary or medical advice.

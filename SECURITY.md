@@ -14,7 +14,7 @@ Out of scope: Google, Cloudflare or Anthropic services themselves, and instances
 
 ## How the project handles your data
 
-- Read-only Google scopes; no health data is stored.
+- Read-only Google scopes. By default no raw health record archive is stored. Optional remote personalization uses a separate encrypted KV namespace, account-scoped keys, strict schemas and a confirmation preview; see [memory security and limitations](docs/baymax-memory.md).
 - Google refresh tokens are encrypted at rest (Cloudflare Workers KV via `workers-oauth-provider`, or the macOS Keychain in local mode).
 - The remote server can be restricted to specific Google accounts with `ALLOWED_EMAILS`.
 

@@ -41,6 +41,8 @@ before(async () => {
         GOOGLE_CLIENT_SECRET: "fake-client-secret",
         COOKIE_ENCRYPTION_KEY: "fake-cookie-key",
         ALLOWED_EMAILS: "Me@example.com, partner@example.com",
+        BAYMAX_MEMORY_MODE: "manual",
+        BAYMAX_MEMORY_ENCRYPTION_KEY: Buffer.alloc(32,7).toString("base64"),
       },
     }],
   });
@@ -162,6 +164,24 @@ test("signing in gives the client a token that works on /mcp", async () => {
   assert.ok(!call.result.isError, JSON.stringify(call.result));
   assert.equal(google.tokenRequests.at(-1).refresh_token, "fake-refresh");
   assert.ok(google.calls.some((host) => host === "health.googleapis.com"));
+  // Exercise actual Worker bindings and SDK tool serialization, not just
+  // mocked tool handlers. All data/keys are synthetic; Google is stubbed.
+  assert.ok(tools.some(t=>t.name==="health_memory_apply"&&t.annotations.readOnlyHint===false));
+  const memoryCall=async(name,args)=>{
+    const res=await mcp(access_token,"tools/call",{name,arguments:args});
+    assert.ok(!res.result?.isError,JSON.stringify(res));
+    return JSON.parse(res.result.content[0].text);
+  };
+  const empty=await memoryCall("health_memory_get",{});
+  assert.deepEqual(empty.records,[]);
+  const proposed=await memoryCall("health_memory_preview",{action:"save",proposal:{
+    type:"profile",effective_from:"2026-12-01",settings:{office_days:[1,2,3,4,5]},
+  }});
+  assert.equal(proposed.status,"preview_only");
+  assert.deepEqual((await memoryCall("health_memory_get",{})).records,[]);
+  const saved=await memoryCall("health_memory_apply",{confirmation_token:proposed.confirmation_token,confirmed:true});
+  assert.equal(saved.status,"saved");
+  assert.equal((await memoryCall("health_memory_get",{})).records.length,1);
 });
 
 test("an approved client skips the consent page next time", async () => {

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 10 December 2026_
+_Last updated: 24 December 2026_
 
 Google Health MCP is open-source software that each user runs for themselves, either on their own computer or in their own Cloudflare account. This policy covers the software and any instance its operator runs for their own use.
 
@@ -10,17 +10,19 @@ With your consent, the software reads from the Google Health API: sleep, heart r
 
 ## How it is used
 
-Data is fetched only when you, through Claude, ask for it, and is sent only to the Claude session you connected. That transfer to Anthropic (the provider of Claude) is the purpose of the software and happens only with your consent, given when you approve the connection and sign in with Google. The data is not used for any other purpose, not sold, not shared with anyone else, and not used for advertising, credit or lending decisions, or to train models by this software. No person reads your data.
+Data is fetched on request through your connected MCP client (such as Claude or ChatGPT) and returned to that client with your consent. Optional remote memory may retain only the structured personalization changes you explicitly approve. The data is not used for any other purpose, not sold, not shared with anyone else, and not used for advertising, credit or lending decisions, or to train models by this software. No person reads your data.
 
 ## Storage
 
-- No health data is stored. Responses are passed straight to Claude.
+- By default, raw health records are not persisted; responses are returned to the connected MCP client.
+- If you opt into remote Baymax Memory, your own separate Cloudflare KV namespace stores encrypted meal-category corrections, opaque record references, routine preferences, date-specific exceptions, temporary lifestyle plans and food habits that you approve. No raw nutrition records, chat transcripts, or computed historical suggestions are archived. Account-derived key prefixes and correction dates are storage metadata.
+- Memories are retained until deleted; date-specific exceptions stop applying outside their date range and temporary preferences expire logically. Expired preferences remain reviewable until deletion.
 - The OAuth refresh token is stored encrypted: in the operator's Cloudflare Workers KV (remote mode) or the macOS Keychain (local mode). Short-lived access tokens are kept only in memory.
-- Data you share with Claude is handled under [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy).
+- Data passed to your MCP client is handled under its provider’s privacy policy, such as [Anthropic](https://www.anthropic.com/legal/privacy) or [OpenAI](https://openai.com/policies/privacy-policy/).
 
 ## Your control
 
-When you revoke access or delete your Google account, the stored token stops working and no health data remains, because none is stored.
+Revoking Google access stops new Google Health reads after token revocation; it does not automatically delete optional memories. Delete saved memories before disconnecting, or use the Cloudflare namespace as operator to remove your account’s memory. Disabling memory hides its tools and stops applying it but does not erase storage. For a single-user deployment, deleting the dedicated memory namespace removes its data. Do not delete the OAuth namespace.
 
 
 You can revoke access at any time at <https://myaccount.google.com/permissions>, by disconnecting the connector in Claude, or with `./health logout` (local mode). Revoking access makes the stored token useless.

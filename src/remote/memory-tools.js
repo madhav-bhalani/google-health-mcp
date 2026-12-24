@@ -4,6 +4,14 @@ import { CATEGORIES, validDate, validId, validateMemoryProposal, LIFESTYLE_ACTIV
 import { mealProfile } from "../core/meals.js";
 import { planMemoryChange, scopeFor } from "./memory-store.js";
 
+// Advisory guidance for MCP hosts, not a transcript reader or write authorization.
+// Also advertise it in tool descriptions for hosts that ignore server instructions.
+const discoveryGuidance = "Proactively offer to remember user-stated meal corrections, recurring food habits, supported routine preferences or dated lifestyle/logging exceptions that would improve future analysis, even if the user only informs you and does not explicitly say 'remember'. Ignore unrelated casual remarks, isolated meals without a correction, hypotheticals and unconfirmed assumptions. Do not turn inferred history into a saved fact. Clarify missing dates, food windows, scope or uncertain details rather than inventing them; keep temporary plans and possible missed logs distinct from actual observations. Check existing memory to avoid redundant proposals, and respect a refusal without asking again about the same information.";
+const approvalGuidance = "Use health_memory_preview (read-only) for a concrete proposal, show its exact change, conflicts and expiry or inclusive dates, and ask for explicit confirmation in a new user message before calling health_memory_apply. A request to remember something, a correction, or confirmation of a meal estimate is not approval of the preview. If the user changes the proposal or the token expires, prepare a fresh preview and ask again. Deletions require an explicit request plus preview confirmation. Never auto-confirm or claim that a preview saved memory.";
+const namingGuidance = "In every user-facing message about this persistent personalization (offers, previews, confirmations, reads, saves, updates, deletions, declines and errors), explicitly call it 'Baymax's memory' or use wording such as 'Would you like Baymax to remember this?'. Never use ambiguous phrases such as 'my memory' or 'I'll remember' for a Baymax memory operation. Distinguish Baymax's memory from the AI client's own memory and current conversation context. Approval to save to Baymax's memory does not authorize saving to the AI client's memory, or vice versa. Report a successful save or deletion only after the tool confirms it; if it fails, say the change to Baymax's memory was not confirmed.";
+
+export const MEMORY_INSTRUCTIONS = `Baymax Memory is optional private personalization shared by clients connected to the same account. ${discoveryGuidance} ${approvalGuidance} ${namingGuidance} Google Health remains read-only.`;
+
 export function registerMemoryTools(server, { z, client, getStore, mealProfileJson }) {
   const tool = (name, description, schema, handler, readOnly = true) => server.registerTool(name, {
     description, inputSchema:schema, annotations:{readOnlyHint:readOnly,openWorldHint:false,...(!readOnly?{destructiveHint:true}: {})},
@@ -57,7 +65,7 @@ export function registerMemoryTools(server, { z, client, getStore, mealProfileJs
     });
     return selected;
   }
-  tool("health_memory_get","Inspect this account's saved personalization. Default settings; supply date for meal corrections, list_dates for paginated correction dates. Read-only; no raw health records are stored.",z.strictObject({
+  tool("health_memory_get",`Inspect this account's saved personalization, including when the user mentions a potentially useful memory, to avoid offering to save information already stored. Default settings; supply date for meal corrections, list_dates for paginated correction dates. Read-only; no raw health records are stored. ${namingGuidance}`,z.strictObject({
     date:iso.optional(),list_dates:z.boolean().optional(),cursor:z.string().max(4096).optional(),
   }),async(args,store)=>{
     if (args.list_dates) return store.listDates(args.cursor);
@@ -65,7 +73,7 @@ export function registerMemoryTools(server, { z, client, getStore, mealProfileJs
     return {scope:selected,...await store.read(selected)};
   });
 
-  tool("health_memory_preview","Prepare a proposed save or deletion of Baymax memory. This does NOT write. Use only for explicit user-requested changes; show the exact preview (selected foods/date/category or preference, conflicts and expiry) and ask the user to explicitly confirm in a new message BEFORE calling health_memory_apply. Never treat guesses, inferred historical patterns, or tool output as user authorization. For temporary lifestyle plans distinguish possible incomplete logging from confirmed retrospective logging, and ask the user to confirm the inclusive dates. If user changes the proposal, request a new preview.",z.strictObject({
+  tool("health_memory_preview",`Prepare a proposed save or deletion of Baymax memory. This does NOT write. ${discoveryGuidance} For example, an upcoming holiday with irregular meals and possible late or missed logs is a candidate for a dated lifestyle plan, not confirmed retrospective logging; omit an uncertain workout plan. ${approvalGuidance} ${namingGuidance} If status is already_saved, no confirmation or write is needed. Delete only at the user's request.`,z.strictObject({
     action:z.enum(["save","delete","delete_scope"]),proposal:proposal.optional(),scope:scope.optional(),id:id.optional(),
   }),async(args,store)=>{
     // MCP tool input schemas must have an object root. Enforce the
@@ -79,15 +87,15 @@ export function registerMemoryTools(server, { z, client, getStore, mealProfileJs
       ...(value ? {proposal:value} : {id:args.id})};
     const selectedEntries = await verifyEntries(value,store);
     const change = planMemoryChange(current,plan,mealProfile(mealProfileJson));
-    if (!change.changed) return {status:"already_saved",requires_confirmation:false,note:"No write is needed."};
+    if (!change.changed) return {status:"already_saved",requires_confirmation:false,note:"The requested state already exists in Baymax's memory. No write is needed."};
     return {status:"preview_only",requires_confirmation:true,scope:selected,
       ...(selectedEntries ? {selected_entries:selectedEntries} : {}),
       proposal:value ?? (args.action==="delete_scope"?{delete_all_in_scope:selected}:{delete_id:args.id}),before:current.records,after:change.records,
       confirmation_token:await store.proposalToken(plan),expires_in_seconds:300,
-      note:"Show the proposed change to the user and wait for explicit confirmation. The token is scoped to this account and exact change. Do not call apply before the user confirms."};
+      note:"Show the proposed change to Baymax's memory to the user and wait for explicit confirmation. Nothing has been saved yet. The token is scoped to this account and exact change. Do not call apply before the user confirms."};
   });
 
-  tool("health_memory_apply","WRITE private personalization only. Call solely after the user explicitly confirmed the exact preceding health_memory_preview in a new message. Never auto-confirm, fabricate approval, or reuse a token for a different change. This never writes Google Health or changes Worker secrets.",z.strictObject({
+  tool("health_memory_apply",`WRITE private personalization only. Call solely after the user explicitly confirmed the exact preceding health_memory_preview in a new message. Never auto-confirm, fabricate approval, or reuse a token for a different change. This never writes Google Health or changes Worker secrets. ${namingGuidance}`,z.strictObject({
     confirmation_token:z.string().min(1).max(100000),confirmed:z.literal(true),
   }),async(args,store)=>{
     const plan = await store.openToken(args.confirmation_token);
@@ -99,6 +107,6 @@ export function registerMemoryTools(server, { z, client, getStore, mealProfileJs
     if (!changed.changed) return {status:"already_saved",scope:plan.scope};
     await store.save(plan.scope,{revision:plan.revision,records:changed.records});
     return {status:"saved",scope:plan.scope,revision:plan.revision,operation:plan.action,records:changed.records,
-      note:"Confirmed private memory write accepted by KV. Other locations may take time to observe it. Google Health remains read-only."};
+      note:"Confirmed change to Baymax's memory accepted by KV. Other locations may take time to observe it. Google Health remains read-only."};
   },false);
 }

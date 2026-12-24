@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "google-health-mcp",
   "display_name": "Google Health MCP (unofficial)",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Your Fitbit and Pixel Watch data in Claude: sleep, HRV, resting heart rate, activity, workouts and more. Read-only.",
   "long_description": "Unofficial, open-source connector for the Google Health API. Ask Claude about your sleep stages, HRV, resting heart rate, SpO2, steps, Active Zone Minutes, workouts (with GPS routes), VO2 max, ECG, body and nutrition data. Read-only: it never writes to your account. Tokens are stored in the macOS Keychain and data goes straight from Google to Claude on your Mac.\n\nBefore installing, create your own free Google Cloud OAuth client (about 5 minutes, see the setup guide). After installing, the first question opens a Google sign-in page in your browser. Not affiliated with Google.",
   "author": {

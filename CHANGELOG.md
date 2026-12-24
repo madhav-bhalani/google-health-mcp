@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.5.0](https://github.com/stasnowaczyk/google-health-mcp/compare/v1.4.0...v1.5.0) (2026-12-23)
+
+
+### Features
+
+* new prompts Daily check-in and Weekly review, shown in Claude's prompt menu ([0525b96](https://github.com/stasnowaczyk/google-health-mcp/commit/0525b96e141e63a5483bb1d68c2eade0a5e2e064))
+* new tool health_readiness, a training call for the day (train hard, easy or rest) from HRV and resting heart rate against your own 28-day baseline and last night's sleep, with plain-language reasons ([0525b96](https://github.com/stasnowaczyk/google-health-mcp/commit/0525b96e141e63a5483bb1d68c2eade0a5e2e064))
+
+
+### Bug Fixes
+
+* **dates:** reject invalid calendar dates before resolving ranges ([#16](https://github.com/stasnowaczyk/google-health-mcp/issues/16)) ([8262e32](https://github.com/stasnowaczyk/google-health-mcp/commit/8262e3244953958780b5a8b44f1551687e313a3a))
+* **heart-rate:** start the day at the right hour when the clocks change ([3f94bb8](https://github.com/stasnowaczyk/google-health-mcp/commit/3f94bb886a5f41e5994685b43fbda297f3835cbb))
+* **overview:** report failed activity requests instead of showing no data ([3f94bb8](https://github.com/stasnowaczyk/google-health-mcp/commit/3f94bb886a5f41e5994685b43fbda297f3835cbb))
+* **raw-data:** return the latest records and say when some were left out ([3f94bb8](https://github.com/stasnowaczyk/google-health-mcp/commit/3f94bb886a5f41e5994685b43fbda297f3835cbb))
+* **readiness:** only clear hard training when HRV, resting heart rate and sleep are all known ([3f94bb8](https://github.com/stasnowaczyk/google-health-mcp/commit/3f94bb886a5f41e5994685b43fbda297f3835cbb))
+* **route:** leave out elevation gain when the track has no altitude ([3f94bb8](https://github.com/stasnowaczyk/google-health-mcp/commit/3f94bb886a5f41e5994685b43fbda297f3835cbb))
+* **sleep:** exclude missing measurements from sleep averages ([#14](https://github.com/stasnowaczyk/google-health-mcp/issues/14)) ([e67a174](https://github.com/stasnowaczyk/google-health-mcp/commit/e67a17491dca5603071c67ffb30e6c6c52c84fd7))
+* **sleep:** keep naps out of sleep averages and readiness ([3f94bb8](https://github.com/stasnowaczyk/google-health-mcp/commit/3f94bb886a5f41e5994685b43fbda297f3835cbb))
+
 ## 1.4.0 (2026-12-10)
 
 - One-click install for Claude Desktop on macOS: download `google-health-mcp.mcpb` from the latest release and double-click it. Paste your OAuth Client ID and Secret, and the first question opens the Google sign-in page in your browser.

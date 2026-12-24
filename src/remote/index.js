@@ -16,6 +16,8 @@ import { setTimeZone } from "../core/dates.js";
 import { registerTools } from "../core/tools.js";
 import { GoogleHandler } from "./google-handler.js";
 import { refreshGoogleToken } from "./google.js";
+import { createMemoryStore } from "./memory-store.js";
+import { registerMemoryTools } from "./memory-tools.js";
 
 const VERSION = "1.5.0"; // x-release-please-version
 const REAUTH_HINT = "Reconnect the Google Health connector in Claude (Settings → Connectors → Google Health → Disconnect, then Connect)";
@@ -38,12 +40,22 @@ function createServer() {
   setTimeZone(workerEnv.TIME_ZONE || "Europe/Warsaw");
 
   const server = new McpServer({ name: "google-health", version: VERSION });
+  const client = createClient({ getAccessToken: ({ forceRefresh }) => googleAccessToken(props, forceRefresh), reauthHint: REAUTH_HINT });
+  // Disabled by default and never available through local stdio. The account
+  // comes exclusively from the signed OAuth grant, not tool arguments.
+  let memoryPromise;
+  const getMemoryStore = workerEnv.BAYMAX_MEMORY_MODE === "manual" ?
+    () => memoryPromise ||= createMemoryStore({kv:workerEnv.BAYMAX_MEMORY,secret:workerEnv.BAYMAX_MEMORY_ENCRYPTION_KEY,userId:props.userId}) : undefined;
   registerTools(server, {
-    client: createClient({ getAccessToken: ({ forceRefresh }) => googleAccessToken(props, forceRefresh), reauthHint: REAUTH_HINT }),
+    client,
+    getMemoryStore,
     mealProfileJson: workerEnv.MEAL_PROFILE_JSON,
     z,
-    connectionInfo: async () => ({ mode: "remote", account: props.email, version: VERSION }),
+    connectionInfo: async () => ({ mode:"remote",account:props.email,version:VERSION,
+      memory_mode:getMemoryStore?"manual":"disabled",
+      memory_configured:!!(getMemoryStore&&workerEnv.BAYMAX_MEMORY&&workerEnv.BAYMAX_MEMORY_ENCRYPTION_KEY) }),
   });
+  if (getMemoryStore) registerMemoryTools(server,{client,z,getStore:getMemoryStore,mealProfileJson:workerEnv.MEAL_PROFILE_JSON});
   return server;
 }
 

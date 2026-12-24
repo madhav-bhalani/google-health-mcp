@@ -1,2 +1,6 @@
 GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your-client-secret
+
+# Optional remote-only persistent personalization; leave disabled by default.
+# BAYMAX_MEMORY_MODE=manual
+# BAYMAX_MEMORY_ENCRYPTION_KEY=<generate a dedicated 32-byte base64 value>

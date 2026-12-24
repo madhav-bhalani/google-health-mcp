@@ -77,6 +77,7 @@ function entry(point) {
   const protein = (Array.isArray(v.nutrients) ? v.nutrients : []).find(n => n?.nutrient === "PROTEIN");
   return {
     ms,
+    ...(point.memory_ref ? { memory_ref: point.memory_ref } : {}),
     timestamp: v.interval?.startTime ?? null,
     time_local: local(ms),
     food: v.foodDisplayName || v.food || null,
@@ -241,7 +242,7 @@ function classify(group, nextGroup, state, profile, dayType, wake, uncertain, pr
  * Input arrays contain raw API points; preserve each original timestamp/category and
  * report partial totals rather than turning missing nutritional values into zero.
  */
-export function analyzeMeals({ nutrition, sleep, workouts, start, end, profile, dayType = "auto", unavailable = {}, truncated = [] }) {
+export function analyzeMeals({ nutrition, sleep, workouts, start, end, profile, dayType = "auto", unavailable = {}, truncated = [], settingsByDate, correctionsByDate }) {
   const p = mealProfile(profile);
   const entries = nutrition.map(entry);
   const invalidEntries = entries.filter(e => !e || !Number.isFinite(e.ms));
@@ -260,8 +261,11 @@ export function analyzeMeals({ nutrition, sleep, workouts, start, end, profile, 
   const serialize = ({ ms, ...e }) => e;
   for (let date = start; date <= end; date = addDays(date, 1)) {
     const records = byDay.get(date) || [];
+    const effective = settingsByDate?.get(date);
+    const dayProfile = effective?.profile ?? p;
+    const effectiveDayType = dayType === "auto" ? effective?.dayType ?? dayType : dayType;
     const wake = mainWake(sleep, date);
-    const routine = dayType === "auto" ? (p.office_days.includes(new Date(date + "T00:00:00Z").getUTCDay()) ? "office" : "flexible") : dayType;
+    const routine = effectiveDayType === "auto" ? (dayProfile.office_days.includes(new Date(date + "T00:00:00Z").getUTCDay()) ? "office" : "flexible") : effectiveDayType;
     const groups = [];
     for (const e of records) {
       const reliability = p.reliable_from === null ? "unverified" : e.ms < cutoff ? "before_reliable_from" : "after_configured_cutoff";
@@ -274,16 +278,28 @@ export function analyzeMeals({ nutrition, sleep, workouts, start, end, profile, 
       } else groups.push({ start: e.ms, end: e.ms, context, reliability, entries: [e] });
     }
     const state = { categories: new Set(), lastMainEnd: null };
-    const meals = groups.map((g, i) => ({
-      start: local(g.start),
-      end: local(g.end),
-      ...classify(g, groups[i + 1], state, p, routine, wake, partial || !Number.isFinite(wake),
-        partial || !Number.isFinite(wake) || date === local(Date.now())?.slice(0, 10)),
-      workout_context: g.context,
-      timestamp_reliability: g.reliability,
-      ...totals(g.entries),
-      entries: g.entries.map(serialize),
-    }));
+    const corrections = new Map((correctionsByDate?.get(date)||[]).flatMap(r=>r.entry_refs.map(ref=>[ref,r.category])));
+    const meals = groups.map((g, i) => {
+      const originalState = corrections.size ? {categories:new Set(state.categories),lastMainEnd:state.lastMainEnd} : null;
+      const inferred = classify(g, groups[i + 1], state, dayProfile, routine, wake, partial || !Number.isFinite(wake),
+        partial || !Number.isFinite(wake) || date === local(Date.now())?.slice(0, 10));
+      // A fully corrected group can inform the subsequent sequence, but only
+      // when all entries agree and logged timestamps are configured reliable.
+      // Phase 2 may still flag the sequence if those timestamps look suspicious.
+      const corrected = corrections.size && new Set(g.entries.map(e=>corrections.get(e.memory_ref)));
+      if (originalState && corrected.size===1 && !corrected.has(undefined) && g.reliability==="after_configured_cutoff" && effective?.loggingMode!=="retrospective") {
+        const category=[...corrected][0];
+        state.categories=originalState.categories;
+        state.lastMainEnd=originalState.lastMainEnd;
+        if (["breakfast","lunch","dinner"].includes(category)) {
+          state.categories.add(category); state.lastMainEnd=g.end;
+        }
+      }
+      return {
+        start:local(g.start),end:local(g.end),...inferred,workout_context:g.context,
+        timestamp_reliability:g.reliability,...totals(g.entries),entries:g.entries.map(serialize),
+      };
+    });
     const byCategory = {};
     for (const meal of meals) (byCategory[meal.category] ||= []).push(...meal.entries);
     days.push({

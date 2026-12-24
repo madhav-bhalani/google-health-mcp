@@ -5,6 +5,7 @@ import { resolveRange, today, addDays, localMidnightIso, localTime, getTimeZone 
 import { assessReadiness, MIN_BASELINE_DAYS } from "./readiness.js";
 import { analyzeMeals, mealProfile, totals as mealTotals } from "./meals.js";
 import { buildMealHistory, applyMealHistory } from "./meal-history.js";
+import { settingsForDate, applyConfirmedMemory } from "./meal-memory.js";
 import { clean, payload, formatSleep, formatRollup, formatWorkout, parseTcxRoute, dailyDate, num, round } from "./format.js";
 
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 1) }] });
@@ -16,7 +17,7 @@ const fail = (e) => ({ isError: true, content: [{ type: "text", text: e?.message
  * @param opts.z              zod
  * @param opts.connectionInfo async () => extra fields for health_connection_status
  */
-export function registerTools(server, { client, z, connectionInfo = async () => ({}), mealProfileJson }) {
+export function registerTools(server, { client, z, connectionInfo = async () => ({}), mealProfileJson, getMemoryStore }) {
   const TIME_ZONE = getTimeZone();
   const range = {
     start_date: z.string().optional().describe("First day, YYYY-MM-DD (inclusive). Default: 6 days before end_date."),
@@ -474,7 +475,7 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
 
   tool(
     "health_meal_analysis",
-    "Infer personal meal categories using food timestamps, sleep, workouts and prior reliable food logs. Detects potential retrospective batch logging and returns historical suggestions separately from recorded totals. When requires_confirmation is true, ask the user to confirm the estimates; never present suggested times as actual or count suggestions twice. Default today, up to 14 days; history defaults to 30 preceding days if a reliable timestamp cutoff is configured. Use day_type flexible for holidays or outings. Read-only.",
+    "Infer personal meal categories using food timestamps, sleep, workouts and prior reliable food logs. Detects potential retrospective batch logging and returns historical suggestions separately from recorded totals. When requires_confirmation is true, ask the user to confirm the estimates; never present suggested times as actual or count suggestions twice. Default today, up to 14 days; history defaults to 30 preceding days if a reliable timestamp cutoff is configured. Use day_type flexible for holidays or outings. When optional memory is enabled, applies confirmed corrections, preferences and dated lifestyle plans; memory_ref identifies exact source entries. Lifestyle plans are not observed behavior. No writes.",
     {
       start_date: z.iso.date().optional().describe("First day, YYYY-MM-DD inclusive. Defaults to end_date."),
       end_date: z.iso.date().optional().describe("Last day, YYYY-MM-DD inclusive. Defaults to today."),
@@ -498,11 +499,37 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
       if (!Array.isArray(results.nutrition)) throw new Error(results.nutrition.error || "Nutrition records unavailable.");
       const unavailable = Object.fromEntries(Object.entries(results).filter(([, value]) => !Array.isArray(value)).map(([k, v]) => [k, v.error || "Data unavailable"]));
       const truncated = Object.entries(results).filter(([, value]) => value?.truncated === true).map(([k]) => k);
+      let memoryStore, settingsRecords = [], settingsByDate, correctionsByDate;
+      const memoryStatus = { status: getMemoryStore ? "unavailable" : "disabled" };
+      // Read only the account's settings and requested date buckets. Never write
+      // memory during analysis. Failure retains Phase 2 with an explicit warning.
+      async function memoryForRange(store, first, last, records) {
+        const dates = [];
+        for (let d=first;d<=last;d=addDays(d,1)) dates.push(d);
+        const docs = await Promise.all(dates.map(d=>store.read("day:"+d)));
+        const now=today();
+        return {settings: new Map(dates.map(d=>[d,settingsForDate(records,profile,d,now)])),
+          corrections:new Map(dates.map((d,i)=>[d,docs[i].records]))};
+      }
+      let nutrition = results.nutrition;
+      if (getMemoryStore) {
+        try {
+          memoryStore = await getMemoryStore();
+          settingsRecords = (await memoryStore.read("settings")).records;
+          const m = await memoryForRange(memoryStore,s,e,settingsRecords);
+          nutrition = await memoryStore.tagNutrition(nutrition);
+          settingsByDate=m.settings; correctionsByDate=m.corrections;
+          memoryStatus.status="available";
+        } catch {
+          memoryStore=undefined;
+          memoryStatus.note="Saved memory could not be loaded. Phase 2 baseline used; no memory was written.";
+        }
+      }
       const analysis = analyzeMeals({
-        nutrition: results.nutrition,
+        nutrition,
         sleep: Array.isArray(results.sleep) ? results.sleep : [],
         workouts: Array.isArray(results.workouts) ? results.workouts : [],
-        start: s, end: e, profile, dayType: day_type, unavailable, truncated,
+        start: s, end: e, profile, dayType: day_type, unavailable, truncated, settingsByDate, correctionsByDate,
       });
       let history;
       let historyStatus = { status: "disabled" };
@@ -526,16 +553,30 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
           if (issues.length) {
             historyStatus = { status: "unavailable_or_truncated", range: [hStart, hEnd], issues, note: "Historical inference disabled; current-day analysis is retained." };
           } else {
-            const baseline = analyzeMeals({ nutrition: h.nutrition, sleep: h.sleep, workouts: h.workouts, start: hStart, end: hEnd, profile });
+            let historicNutrition = h.nutrition, historySettings, historyCorrections;
+            if (memoryStore) {
+              try {
+                const m = await memoryForRange(memoryStore,hStart,hEnd,settingsRecords);
+                historicNutrition=await memoryStore.tagNutrition(h.nutrition);
+                // Never learn food habits from our own preference-based labels.
+                historySettings=new Map([...m.settings].map(([d,value])=>[d,{...value,habits:[]}]));
+                historyCorrections=m.corrections;
+                memoryStatus.history="available";
+              } catch { memoryStatus.history="unavailable"; }
+            }
+            let baseline = analyzeMeals({ nutrition: historicNutrition, sleep: h.sleep, workouts: h.workouts, start: hStart, end: hEnd, profile, settingsByDate:historySettings, correctionsByDate:historyCorrections });
+            if (historySettings) {
+              baseline=applyMealHistory(baseline,{profile,settingsByDate:historySettings,historyStatus:{status:"disabled"},totals:mealTotals});
+              baseline=applyConfirmedMemory(baseline,{settingsByDate:historySettings,correctionsByDate:historyCorrections});
+            }
             history = buildMealHistory(baseline, { start: hStart, end: hEnd });
           }
         }
       }
-      return {
-        range: [s, e],
-        time_zone: TIME_ZONE,
-        ...applyMealHistory(analysis, { history, historyStatus, profile, includeHabits: include_habits, loggingMode: logging_mode, totals: mealTotals }),
-      };
+      let result=applyMealHistory(analysis,{history,historyStatus,profile,includeHabits:include_habits,loggingMode:logging_mode,settingsByDate,totals:mealTotals});
+      if (settingsByDate) result=applyConfirmedMemory(result,{settingsByDate,correctionsByDate,
+        partialContext:!!unavailable.sleep||!!unavailable.workouts||truncated.length>0});
+      return {range:[s,e],time_zone:TIME_ZONE,...result,...(getMemoryStore?{memory:memoryStatus}:{})};
     },
   );
 

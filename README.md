@@ -15,7 +15,7 @@ An unofficial, self-hosted [MCP](https://modelcontextprotocol.io) server that gi
 
 - 📱 **Works everywhere Claude does.** Remote MCP with OAuth, so it runs in Claude on iOS, Android, web and desktop, not just on one computer.
 - 🚀 **One-click deploy.** Your own instance on Cloudflare Workers, free tier, no server to maintain. Or install it in Claude Desktop with one click.
-- 🔒 **Private by design.** Read-only scopes, no health data stored, sign-in token encrypted, only your Google account allowed in.
+- 🔒 **Private by design.** Read-only Google scopes, encrypted sign-in tokens, and optional encrypted, user-approved remote personalization. No raw health log archive.
 - 🔄 **Built on the new Google Health API.** The legacy Fitbit Web API was switched off in November 2026; this uses its successor.
 - 🧠 **Answers, not raw dumps.** 20 tools covering sleep, HRV, heart rate, SpO₂, temperature, body, nutrition, ECG, GPS routes and more, returning compact summaries (sleep stages, HRV baselines, zones), so Claude stays fast and accurate.
 
@@ -99,6 +99,9 @@ sequenceDiagram
 | `health_temperature` | Nightly skin temperature variation from your baseline, core body temperature readings |
 | `health_nutrition_and_hydration` | Logged food and water: daily calories, macros and water, optionally each meal |
 | `health_meal_analysis` | Inferred meal groups and macro totals using logged food times, main sleep, workouts and historical patterns; flags suspected batch logs and suggests provisional reconstruction ([configuration](docs/meal-analysis.md)) |
+| `health_memory_get` | Inspect optional remote-only personal memories and correction dates ([setup](docs/baymax-memory.md)) |
+| `health_memory_preview` | Preview a proposed save/deletion without writing; requires explicit user confirmation before apply |
+| `health_memory_apply` | Apply a confirmed change to private KV only; never writes Google Health |
 | `health_blood_glucose` | Blood glucose readings (mg/dL and mmol/L) with meal timing |
 | `health_heart_rhythm` | ECG results and irregular rhythm notifications (device-reported, not a diagnosis) |
 | `health_mindfulness` | Mindfulness and meditation sessions |
@@ -194,7 +197,7 @@ Run the same command with `status` to check the connection, `setup` to sign in a
 
 ## Privacy and security
 
-- Read-only Google scopes; the server never writes to your account.
+- Read-only Google scopes; the server never writes to your Google Health account. Optional remote memory writes only to a separate encrypted KV namespace after a preview and user confirmation.
 - Remote: your Google refresh token is stored only inside the OAuth grant, encrypted with a key derived from the token Claude holds; the Worker caches short-lived access tokens in memory only. The consent page is CSRF-protected and bound to your browser.
 - Local: client secret and tokens live in the macOS Keychain.
 - No analytics, no third parties. See [PRIVACY.md](PRIVACY.md).

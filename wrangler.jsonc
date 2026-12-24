@@ -14,7 +14,11 @@
   //   ALLOWED_EMAILS         comma-separated Google accounts allowed to sign in (recommended)
   //   COOKIE_ENCRYPTION_KEY  key for consent cookies (derived from the client secret if unset)
   //   MEAL_PROFILE_JSON     optional private meal-analysis profile (see docs/meal-analysis.md)
-  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  //   BAYMAX_MEMORY_MODE             set to "manual" to opt in (otherwise disabled)
+  //   BAYMAX_MEMORY_ENCRYPTION_KEY   dedicated random 32-byte base64 secret
+  // Wrangler provisions a separate namespace without a committed account ID.
+  // The namespace stays unused unless memory is explicitly enabled.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }, { "binding": "BAYMAX_MEMORY" }],
   "observability": { "enabled": false },
   "dev": { "port": 8788 }
 }

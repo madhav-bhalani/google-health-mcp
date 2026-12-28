@@ -48,8 +48,12 @@ export function createClient({ getAccessToken, reauthHint }) {
     const url = new URL(API_BASE + path);
     for (const [k, v] of Object.entries(query || {})) if (v !== undefined && v !== "") url.searchParams.set(k, v);
 
+    // Refreshing a rejected token has its own one-retry budget, independent of
+    // the three retries for rate limits or temporary server failures.
     let forceRefresh = false;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    let refreshAttempted = false;
+    let transientRetries = 0;
+    while (true) {
       const token = await getAccessToken({ forceRefresh });
       forceRefresh = false;
       const res = await fetch(url, {
@@ -63,18 +67,18 @@ export function createClient({ getAccessToken, reauthHint }) {
       });
       if (res.ok) return text ? res.text() : res.json();
       const payload = await res.json().catch(() => ({}));
-      if (res.status === 401 && attempt === 0) {
+      if (res.status === 401 && !refreshAttempted) {
+        refreshAttempted = true;
         forceRefresh = true; // refresh the access token and retry once
         continue;
       }
-      if ((res.status === 429 || res.status >= 500) && attempt < 3) {
-        await sleep(500 * 2 ** attempt);
+      if ((res.status === 429 || res.status >= 500) && transientRetries < 3) {
+        await sleep(500 * 2 ** transientRetries++);
         continue;
       }
       if (res.status === 401) throw new AuthError(`Google rejected the access token. ${reauthHint}.`);
       throw new ApiError(explain(res.status, payload), res.status);
     }
-    throw new ApiError("Google Health API: too many failed attempts.", 0);
   }
 
   // "heart-rate-variability" -> "heart_rate_variability"

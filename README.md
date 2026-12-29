@@ -169,6 +169,35 @@ npm run deploy
 ```
 </details>
 
+### Google Health widget endpoint
+
+The Cloudflare Worker exposes a read-only JSON endpoint for personal widgets. It uses Google Health directly and uses the Worker's `TIME_ZONE` setting to determine the current date.
+
+| Request | Data returned |
+|---|---|
+| `GET /widget?view=activity` | Today's steps, active calories in kcal, distance in km, and Active Zone Minutes |
+| `GET /widget?view=sleep` | The main sleep session ending today, with duration, sleep stages, efficiency, and the stage timeline when recorded |
+| `GET /widget?view=vitals` | Today's HRV, resting heart rate, SpO₂, breathing rate, and skin temperature deviation in °C, plus seven calendar days of HRV and resting heart rate |
+
+Register the widget client at `/register` with its redirect URI. Use the existing `/authorize` and `/token` endpoints with authorization code flow, S256 PKCE, and `resource=https://<worker-host>/widget`. Use the resulting access token in the `Authorization: Bearer <access_token>` header. Refresh it through `/token` using the widget client's refresh token and keep the latest refresh token in secure storage, such as Scriptable's Keychain. The widget authorization asks Google for read-only activity, sleep, and vitals permissions.
+
+~~~json
+{
+  "view": "activity",
+  "date": "2026-12-29",
+  "time_zone": "Europe/Warsaw",
+  "fetched_at": "2026-12-29T08:15:00.000Z",
+  "data": {
+    "steps": 6240,
+    "active_calories_kcal": 340,
+    "distance_km": 4.6,
+    "active_zone_minutes": 26
+  }
+}
+~~~
+
+A missing reading is `null`, and a measured zero is `0`. If only some Google requests fail, the response includes an `unavailable` map keyed by metric. If the whole view fails, the endpoint returns an HTTP error. `fetched_at` is the time the Worker fetched the data. The Worker sends `Cache-Control: private, no-store` with widget responses.
+
 ## Step 2B: Local (Claude Desktop on macOS)
 
 **One click (easiest):** download [`google-health-mcp.mcpb`](https://github.com/stasnowaczyk/google-health-mcp/releases/latest/download/google-health-mcp.mcpb) and double-click it. Claude Desktop opens an install screen: paste the Client ID and Client Secret from the JSON (Step 1.7) and click *Install*. The first time you ask about your health data, a Google sign-in page opens in your browser: sign in, tick every permission, then ask again. No terminal or Node.js install needed.

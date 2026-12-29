@@ -5,18 +5,16 @@ import { SCOPES, AuthError } from "../core/client.js";
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
-export const GOOGLE_SCOPES = ["openid", "email", ...SCOPES];
-
-export function googleAuthorizeUrl(env, { redirectUri, state }) {
+export function googleAuthorizeUrl(env, { redirectUri, state, scopes = SCOPES, includeGrantedScopes = true }) {
   const u = new URL(GOOGLE_AUTH_URL);
   u.search = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: GOOGLE_SCOPES.join(" "),
+    scope: ["openid", "email", ...scopes].join(" "),
     access_type: "offline",
     prompt: "consent", // always return a refresh token
-    include_granted_scopes: "true",
+    include_granted_scopes: String(includeGrantedScopes),
     state,
   });
   return u.href;

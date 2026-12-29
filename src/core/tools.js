@@ -6,7 +6,8 @@ import { assessReadiness, MIN_BASELINE_DAYS } from "./readiness.js";
 import { analyzeMeals, mealProfile, totals as mealTotals } from "./meals.js";
 import { buildMealHistory, applyMealHistory } from "./meal-history.js";
 import { settingsForDate, applyConfirmedMemory } from "./meal-memory.js";
-import { clean, payload, formatSleep, formatRollup, formatWorkout, parseTcxRoute, dailyDate, num, round } from "./format.js";
+import { clean, payload, formatRollup, formatWorkout, parseTcxRoute, dailyDate, num, round } from "./format.js";
+import { createHealthQueries, isMainNight } from "./health-queries.js";
 
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 1) }] });
 const fail = (e) => ({ isError: true, content: [{ type: "text", text: e?.message || String(e) }] });
@@ -18,6 +19,7 @@ const fail = (e) => ({ isError: true, content: [{ type: "text", text: e?.message
  * @param opts.connectionInfo async () => extra fields for health_connection_status
  */
 export function registerTools(server, { client, z, connectionInfo = async () => ({}), mealProfileJson, getMemoryStore }) {
+  const { sleepData, hrvData, rhrData, spo2Data, breathingData } = createHealthQueries(client);
   const TIME_ZONE = getTimeZone();
   const range = {
     start_date: z.string().optional().describe("First day, YYYY-MM-DD (inclusive). Default: 6 days before end_date."),
@@ -47,60 +49,6 @@ export function registerTools(server, { client, z, connectionInfo = async () => 
   }
 
   // ---------- fetchers ----------
-
-  async function sleepData(s, e, timeline = false) {
-    const pts = await client.listPoints("sleep", "sleep", s, e, { pageSize: 25 });
-    return pts.map((p) => formatSleep(p, { timeline })).sort((a, b) => (a.end < b.end ? -1 : 1));
-  }
-
-  // Google sets mainSleep to true on one sleep per day and leaves it out for naps.
-  const isMainNight = (n) => n.main_sleep === true && typeof n.asleep_min === "number";
-
-  async function hrvData(s, e) {
-    const pts = await client.listPoints("daily-heart-rate-variability", "daily", s, e);
-    return pts
-      .map((p) => {
-        const v = payload(p, "dailyHeartRateVariability");
-        return {
-          date: dailyDate(v),
-          rmssd_ms: round(num(v.averageHeartRateVariabilityMilliseconds), 1),
-          deep_sleep_rmssd_ms: round(num(v.deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds), 1),
-          non_rem_hr_bpm: num(v.nonRemHeartRateBeatsPerMinute),
-          entropy: round(num(v.entropy), 2),
-        };
-      })
-      .sort((a, b) => (a.date < b.date ? -1 : 1));
-  }
-
-  async function rhrData(s, e) {
-    const pts = await client.listPoints("daily-resting-heart-rate", "daily", s, e);
-    return pts
-      .map((p) => {
-        const v = payload(p, "dailyRestingHeartRate");
-        return { date: dailyDate(v), resting_hr_bpm: num(v.beatsPerMinute), method: v.dailyRestingHeartRateMetadata?.calculationMethod };
-      })
-      .sort((a, b) => (a.date < b.date ? -1 : 1));
-  }
-
-  async function spo2Data(s, e) {
-    const pts = await client.listPoints("daily-oxygen-saturation", "daily", s, e);
-    return pts
-      .map((p) => {
-        const v = payload(p, "dailyOxygenSaturation");
-        return {
-          date: dailyDate(v),
-          spo2_avg_pct: round(num(v.averagePercentage), 1),
-          spo2_low_pct: round(num(v.lowerBoundPercentage), 1),
-          spo2_high_pct: round(num(v.upperBoundPercentage), 1),
-        };
-      })
-      .sort((a, b) => (a.date < b.date ? -1 : 1));
-  }
-
-  async function breathingData(s, e) {
-    const pts = await client.listPoints("daily-respiratory-rate", "daily", s, e);
-    return pts.map((p) => clean(payload(p, "dailyRespiratoryRate"))).sort((a, b) => (a.date < b.date ? -1 : 1));
-  }
 
   async function activityData(s, e) {
     const types = ["steps", "distance", "floors", "altitude", "active-zone-minutes", "active-minutes", "sedentary-period", "active-energy-burned", "total-calories"];

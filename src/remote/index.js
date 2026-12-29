@@ -3,10 +3,11 @@
 // Claude (web, mobile, desktop) connects to https://<worker>/mcp. The Worker
 // is its own OAuth server for Claude and signs you in with Google upstream:
 // your Google refresh token lives only inside the encrypted grant that the
-// OAuth provider stores in KV, and is decrypted per request.
+// OAuth provider stores in KV, and is decrypted per request. Widget clients
+// authorize separately and receive tokens for /widget only.
 
 import { env as workerEnv } from "cloudflare:workers";
-import OAuthProvider from "@cloudflare/workers-oauth-provider";
+import { OAuthAuthorizationServer, OAuthResourceServer } from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler, getMcpAuthContext } from "agents/mcp";
 import { z } from "zod";
@@ -18,6 +19,7 @@ import { GoogleHandler } from "./google-handler.js";
 import { refreshGoogleToken } from "./google.js";
 import { createMemoryStore } from "./memory-store.js";
 import { MEMORY_INSTRUCTIONS, registerMemoryTools } from "./memory-tools.js";
+import { widgetHandler } from "./widget.js";
 
 const VERSION = "1.5.0"; // x-release-please-version
 const REAUTH_HINT = "Reconnect the Google Health connector in Claude (Settings → Connectors → Google Health → Disconnect, then Connect)";
@@ -62,25 +64,44 @@ function createServer() {
 
 const mcpHandler = createMcpHandler(createServer);
 
-// The provider needs this Worker's public /mcp URL. Build it from the first
-// request so a fresh deploy works without editing any configuration.
-let provider;
-function getProvider(request) {
-  provider ||= new OAuthProvider({
-    apiRoute: "/mcp",
-    apiHandler: { fetch: (req, env, ctx) => mcpHandler(req, env, ctx) },
-    defaultHandler: GoogleHandler,
+function createRoutes(origin) {
+  const mcpResource = new URL("/mcp", origin).href;
+  const widgetResource = new URL("/widget", origin).href;
+  const authorizationServer = new OAuthAuthorizationServer({
+    issuer: origin,
     authorizeEndpoint: "/authorize",
     tokenEndpoint: "/token",
     clientRegistrationEndpoint: "/register",
-    resourceMetadata: { resource: new URL("/mcp", request.url).href },
+    resources: [mcpResource, widgetResource],
+    defaultResource: mcpResource,
+    legacyGrantResource: mcpResource,
     accessTokenTTL: 3600,
   });
-  return provider;
+  const protect = (resource, fetch) => new OAuthResourceServer({
+    resourceMetadata: { resource, authorization_servers: [origin] },
+    validateToken: (env) => (audience, token) => authorizationServer.validateToken(audience, token, env),
+    handler: { fetch },
+  });
+  return { authorizationServer, mcp: protect(mcpResource, mcpHandler), widget: protect(widgetResource, widgetHandler) };
 }
+
+// Build from the first request so fresh Workers need no origin configuration.
+let routes;
 
 export default {
   fetch(request, env, ctx) {
-    return getProvider(request).fetch(request, env, ctx);
+    const { origin, pathname } = new URL(request.url);
+    routes ||= createRoutes(origin);
+    const metadata = "/.well-known/oauth-protected-resource";
+    if (pathname === "/mcp" || pathname.startsWith("/mcp/") || pathname === `${metadata}/mcp`) {
+      return routes.mcp.fetch(request, env, ctx);
+    }
+    if (pathname === "/widget" || pathname.startsWith("/widget/") || pathname === `${metadata}/widget`) {
+      return routes.widget.fetch(request, env, ctx);
+    }
+    if (pathname === "/authorize" || pathname === "/callback" || pathname === "/") {
+      return GoogleHandler.fetch(request, { ...env, OAUTH_PROVIDER: routes.authorizationServer.getOAuthApi(env) }, ctx);
+    }
+    return routes.authorizationServer.fetch(request, env, ctx);
   },
 };

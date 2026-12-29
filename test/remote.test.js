@@ -9,6 +9,7 @@ import { SCOPES } from "../src/core/client.js";
 
 const CLIENT_CALLBACK = "https://client.example.com/callback";
 const STATE_COOKIE = "__Host-CONSENTED_STATE";
+const TIME_ZONE = "Asia/Kolkata";
 
 const realFetch = globalThis.fetch;
 let google;
@@ -19,7 +20,7 @@ const json = (body, status = 200) => Response.json(body, { status });
 
 async function fakeGoogle(url, init) {
   const request = new Request(url, init);
-  const { hostname } = new URL(request.url);
+  const { hostname, pathname } = new URL(request.url);
   google.calls.push(hostname);
   if (hostname === "oauth2.googleapis.com") {
     const form = new URLSearchParams(await request.text());
@@ -27,7 +28,11 @@ async function fakeGoogle(url, init) {
     return json({ access_token: "fake-access", refresh_token: "fake-refresh", expires_in: 3600, scope: SCOPES.join(" "), ...google.token });
   }
   if (hostname === "openidconnect.googleapis.com") return json({ sub: "user-1", email: google.email });
-  if (hostname === "health.googleapis.com") return json({});
+  if (hostname === "health.googleapis.com") {
+    google.healthPaths.push(pathname);
+    const type = pathname.split("/").at(-2);
+    return google.health[type] || json({});
+  }
   return json({ error: `unexpected request to ${hostname}` }, 500);
 }
 
@@ -36,6 +41,7 @@ before(async () => {
     root: fileURLToPath(new URL("..", import.meta.url)),
     workers: [{
       configPath: "wrangler.jsonc",
+      vars: { TIME_ZONE },
       secrets: {
         GOOGLE_CLIENT_ID: "fake-client-id",
         GOOGLE_CLIENT_SECRET: "fake-client-secret",
@@ -60,7 +66,7 @@ after(async () => {
 });
 
 beforeEach(() => {
-  google = { email: "me@example.com", token: {}, calls: [], tokenRequests: [] };
+  google = { email: "me@example.com", token: {}, calls: [], tokenRequests: [], health: {}, healthPaths: [] };
 });
 
 const request = (path, init = {}) => server.fetch(path, { redirect: "manual", ...init });
@@ -69,7 +75,7 @@ const cookies = (res) => res.headers.getSetCookie().map((c) => c.split(";")[0]).
 const hidden = (html, name) => html.match(new RegExp(`name="${name}" value="([^"]*)"`))[1];
 
 /** Registers a client and opens the consent page. */
-async function openConsent() {
+async function openConsent(resource = "/mcp") {
   const registered = await request("/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -85,7 +91,7 @@ async function openConsent() {
     state: "client-state",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
-    resource: `${origin}/mcp`,
+    resource: `${origin}${resource}`,
   })}`;
   const page = await request(authorizeUrl);
   assert.equal(page.status, 200);
@@ -97,8 +103,8 @@ const approve = ({ state, csrf, cookie }) =>
   request("/authorize", { method: "POST", headers: { Cookie: cookie }, body: new URLSearchParams({ state, csrf_token: csrf }) });
 
 /** Goes through consent and returns the redirect to Google. */
-async function consent() {
-  const page = await openConsent();
+async function consent(resource) {
+  const page = await openConsent(resource);
   const res = await approve(page);
   assert.equal(res.status, 302);
   return { ...page, cookie: cookies(res), google: new URL(res.headers.get("location")) };
@@ -106,6 +112,20 @@ async function consent() {
 
 const callback = ({ google: url, cookie }, params = { code: "google-code" }) =>
   request(`/callback?${new URLSearchParams({ state: url.searchParams.get("state"), ...params })}`, { headers: { Cookie: cookie } });
+
+function exchangeToken(signIn, callbackUrl, resource) {
+  return request("/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: callbackUrl.searchParams.get("code"),
+      client_id: signIn.client_id,
+      redirect_uri: CLIENT_CALLBACK,
+      code_verifier: signIn.verifier,
+      resource: `${origin}${resource}`,
+    }),
+  });
+}
 
 async function mcp(token, method, params) {
   const res = await request("/mcp", {
@@ -137,17 +157,7 @@ test("signing in gives the client a token that works on /mcp", async () => {
   assert.equal(back.searchParams.get("state"), "client-state");
   assert.equal(google.tokenRequests[0].code, "google-code");
 
-  const tokenRes = await request("/token", {
-    method: "POST",
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code: back.searchParams.get("code"),
-      client_id: signIn.client_id,
-      redirect_uri: CLIENT_CALLBACK,
-      code_verifier: signIn.verifier,
-      resource: `${origin}/mcp`,
-    }),
-  });
+  const tokenRes = await exchangeToken(signIn, back, "/mcp");
   assert.equal(tokenRes.status, 200);
   const { access_token } = await tokenRes.json();
 
@@ -190,6 +200,101 @@ test("signing in gives the client a token that works on /mcp", async () => {
   const saved=await memoryCall("health_memory_apply",{confirmation_token:proposed.confirmation_token,confirmed:true});
   assert.equal(saved.status,"saved");
   assert.equal((await memoryCall("health_memory_get",{})).records.length,1);
+  assert.equal((await request("/widget?view=activity", { headers: { Authorization: `Bearer ${access_token}` } })).status, 401);
+});
+
+test("widgets use their own OAuth audience and only read the requested view", async () => {
+  const unauthenticated = await request("/widget?view=activity");
+  assert.equal(unauthenticated.status, 401);
+  assert.match(unauthenticated.headers.get("www-authenticate"), /oauth-protected-resource\/widget/);
+  const discovery = await request("/.well-known/oauth-protected-resource/widget");
+  assert.equal((await discovery.json()).resource, `${origin}/widget`);
+
+  const signIn = await consent("/widget");
+  const scopes = signIn.google.searchParams.get("scope").split(" ");
+  assert.deepEqual(scopes, ["openid", "email", ...SCOPES.slice(0, 3)]);
+  assert.equal(signIn.google.searchParams.get("include_granted_scopes"), "false");
+  assert.match(signIn.html, /Google Health Widget/);
+  const finished = await callback(signIn);
+  assert.equal(finished.status, 302);
+  const tokens = await exchangeToken(signIn, new URL(finished.headers.get("location")), "/widget");
+  assert.equal(tokens.status, 200);
+  const { refresh_token } = await tokens.json();
+  const refreshed = await request("/token", {
+    method: "POST",
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token, client_id: signIn.client_id, resource: `${origin}/widget` }),
+  });
+  assert.equal(refreshed.status, 200);
+  const { access_token } = await refreshed.json();
+  const headers = { Authorization: `Bearer ${access_token}` };
+  assert.equal((await mcp(access_token, "tools/list", {})).status, 401);
+  assert.equal((await request("/widget?view=unknown", { headers })).status, 400);
+  assert.equal((await request("/widget?view=activity", { headers, method: "POST" })).status, 405);
+  assert.deepEqual(google.healthPaths, []);
+
+  const date = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: TIME_ZONE, year: "numeric", month: "numeric", day: "numeric",
+  }).formatToParts().filter(({ type }) => type !== "literal").map(({ type, value }) => [type, Number(value)]));
+  const rollup = (key, value) => json({ rollupDataPoints: [{ civilStartTime: { date }, [key]: value }] });
+  google.health = {
+    steps: rollup("steps", { countSum: "0" }),
+    distance: rollup("distance", { millimetersSum: "4600000" }),
+    "active-energy-burned": rollup("activeEnergyBurned", { kcalSum: 340 }),
+    "active-zone-minutes": rollup("activeZoneMinutes", { sumInFatBurnHeartZone: "12", sumInCardioHeartZone: "14" }),
+    "daily-resting-heart-rate": json({ dataPoints: [{ dailyRestingHeartRate: { date, beatsPerMinute: "57" } }] }),
+    "daily-respiratory-rate": json({ dataPoints: [{ dailyRespiratoryRate: { date, breathsPerMinute: 14.2 } }] }),
+    "daily-oxygen-saturation": json({ error: { message: "fixture upstream detail" } }, 403),
+    "daily-sleep-temperature-derivations": json({ dataPoints: [{ dailySleepTemperatureDerivations: {
+      date, nightlyTemperatureCelsius: 34.12, baselineTemperatureCelsius: 33.95,
+    } }] }),
+  };
+
+  const getWidget = (view) => request(`/widget?view=${view}`, { headers });
+  const activity = await getWidget("activity");
+  assert.equal(activity.status, 200);
+  assert.match(activity.headers.get("cache-control"), /no-store/);
+  const activityData = await activity.json();
+  assert.equal(activityData.time_zone, TIME_ZONE);
+  assert.deepEqual(activityData.data, { steps: 0, distance_km: 4.6, active_calories_kcal: 340, active_zone_minutes: 26 });
+  assert.equal(google.healthPaths.length, 4);
+  assert.ok(google.healthPaths.every((path) => path.endsWith(":dailyRollUp")));
+  assert.equal(google.tokenRequests.filter((token) => token.grant_type === "refresh_token").length, 1);
+
+  const sleep = await getWidget("sleep");
+  assert.equal(sleep.status, 200);
+  assert.equal((await sleep.json()).data, null);
+  assert.match(google.healthPaths.at(-1), /\/sleep\/dataPoints:reconcile$/);
+
+  const { year, month, day } = date;
+  const wake = Date.UTC(year, month - 1, day, 6);
+  const start = new Date(wake - 8 * 3600_000).toISOString();
+  const end = new Date(wake).toISOString();
+  google.health.sleep = json({ dataPoints: [
+    { sleep: { interval: { startTime: end, endTime: new Date(wake + 20 * 60_000).toISOString() }, summary: { minutesAsleep: "20" } } },
+    { sleep: {
+      interval: { startTime: start, endTime: end },
+      metadata: { mainSleep: true },
+      summary: { minutesAsleep: "462", minutesInSleepPeriod: "480", minutesAwake: "18", stagesSummary: [{ type: "REM", minutes: "108" }] },
+      stages: [{ type: "REM", startTime: new Date(wake - 108 * 60_000).toISOString(), endTime: end }],
+    } },
+  ] });
+  const mainSleep = (await (await getWidget("sleep")).json()).data;
+  assert.equal(mainSleep.asleep_min, 462);
+  assert.equal(mainSleep.efficiency_pct, 96);
+  assert.equal(mainSleep.stages_min.rem, 108);
+  assert.equal(mainSleep.timeline[0].stage, "REM");
+
+  const vitals = await getWidget("vitals");
+  assert.equal(vitals.status, 200);
+  const { data, unavailable } = await vitals.json();
+  assert.equal(data.resting_heart_rate_bpm, 57);
+  assert.equal(data.breaths_per_minute, 14.2);
+  assert.equal(data.skin_temperature_delta_c, 0.17);
+  assert.equal(data.hrv_ms, null);
+  assert.equal(data.trend.length, 7);
+  assert.equal(data.trend[0].resting_heart_rate_bpm, null);
+  assert.equal(data.trend.at(-1).resting_heart_rate_bpm, 57);
+  assert.deepEqual(unavailable, { spo2_pct: "google_health_access_denied" });
 });
 
 test("an approved client skips the consent page next time", async () => {

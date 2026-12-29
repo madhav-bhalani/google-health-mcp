@@ -5,10 +5,14 @@ import { addDays, daysBetween, toCivilDate } from "./dates.js";
 
 export const API_BASE = "https://health.googleapis.com/v4/users/me";
 
-export const SCOPES = [
+export const WIDGET_GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
   "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
   "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+];
+
+export const SCOPES = [
+  ...WIDGET_GOOGLE_SCOPES,
   "https://www.googleapis.com/auth/googlehealth.nutrition.readonly",
   "https://www.googleapis.com/auth/googlehealth.ecg.readonly",
   "https://www.googleapis.com/auth/googlehealth.irn.readonly",

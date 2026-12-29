@@ -10,11 +10,11 @@ With your consent, the software reads from the Google Health API: sleep, heart r
 
 ## How it is used
 
-Data is fetched on request through your connected MCP client (such as Claude or ChatGPT) and returned to that client with your consent. Optional remote memory may retain only the structured personalization changes you explicitly approve. The data is not used for any other purpose, not sold, not shared with anyone else, and not used for advertising, credit or lending decisions, or to train models by this software. No person reads your data.
+Data is fetched on request through your connected MCP client (such as Claude or ChatGPT) and returned to that client with your consent. When an authorized widget requests an update, the Worker fetches the requested activity, sleep, or vitals data from Google Health and returns it to that widget client. Optional remote memory may retain only the structured personalization changes you explicitly approve. The data is not used for any other purpose, not sold, not shared with anyone else, and not used for advertising, credit or lending decisions, or to train models by this software. No person reads your data.
 
 ## Storage
 
-- By default, raw health records are not persisted; responses are returned to the connected MCP client.
+- By default, raw health records are not persisted. Responses are returned to the authorized MCP or widget client.
 - If you opt into remote Baymax Memory, your own separate Cloudflare KV namespace stores encrypted meal-category corrections, opaque record references, routine preferences, date-specific exceptions, temporary lifestyle plans and food habits that you approve. No raw nutrition records, chat transcripts, or computed historical suggestions are archived. Account-derived key prefixes and correction dates are storage metadata.
 - Memories are retained until deleted; date-specific exceptions stop applying outside their date range and temporary preferences expire logically. Expired preferences remain reviewable until deletion.
 - The OAuth refresh token is stored encrypted: in the operator's Cloudflare Workers KV (remote mode) or the macOS Keychain (local mode). Short-lived access tokens are kept only in memory.

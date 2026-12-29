@@ -14,7 +14,7 @@ import {
   validateOAuthState,
 } from "./workers-oauth-utils.ts";
 import { googleAuthorizeUrl, exchangeGoogleCode, googleUserInfo } from "./google.js";
-import { SCOPES } from "../core/client.js";
+import { SCOPES, WIDGET_GOOGLE_SCOPES } from "../core/client.js";
 
 const app = new Hono();
 
@@ -30,6 +30,13 @@ const SERVER_INFO = {
   name: "Google Health MCP",
   description: "Read-only access to your Google Health data (Fitbit, Pixel Watch): sleep, HRV, resting heart rate, activity, heart-rate zones, SpO2, breathing rate and workouts. When you ask Claude a question, the matching data is fetched from Google and sent to Claude (Anthropic) to answer it. Nothing is stored except an encrypted sign-in token. By approving and signing in with Google you consent to this. Unofficial; not affiliated with Google. Not a medical device.",
 };
+const WIDGET_INFO = {
+  name: "Google Health Widget",
+  description: "Share read-only activity, sleep, and overnight vitals with this widget client. The server fetches data from Google Health when the widget updates and sends it to the authorized client. The server stores the sign-in grant encrypted.",
+};
+
+const isWidget = (oauthRequest, request) => oauthRequest.resource === new URL("/widget", request.url).href;
+const approvalKey = (oauthRequest, request) => isWidget(oauthRequest, request) ? `widget:${oauthRequest.clientId}` : oauthRequest.clientId;
 
 const page = (title, body, status = 200) =>
   new Response(
@@ -44,11 +51,16 @@ function checkConfig(env) {
   return missing.length ? page("Setup incomplete", `<p>Missing Worker secrets: <code>${missing.join(", ")}</code>. See the README.</p>`, 500) : null;
 }
 
-function redirectToGoogle(request, env, stateToken, headers = {}) {
-  return new Response(null, {
-    status: 302,
-    headers: { ...headers, location: googleAuthorizeUrl(env, { redirectUri: new URL("/callback", request.url).href, state: stateToken }) },
-  });
+function redirectToGoogle(request, env, oauthRequest, stateToken, responseHeaders) {
+  const widget = isWidget(oauthRequest, request);
+  const headers = new Headers(responseHeaders);
+  headers.set("Location", googleAuthorizeUrl(env, {
+    redirectUri: new URL("/callback", request.url).href,
+    state: stateToken,
+    scopes: widget ? WIDGET_GOOGLE_SCOPES : SCOPES,
+    includeGrantedScopes: !widget,
+  }));
+  return new Response(null, { status: 302, headers });
 }
 
 app.get("/", (c) =>
@@ -65,17 +77,17 @@ app.get("/authorize", async (c) => {
   const oauthReqInfo = await c.env.OAUTH_PROVIDER.parseAuthRequest(c.req.raw);
   if (!oauthReqInfo.clientId) return c.text("Invalid request", 400);
 
-  if (await isClientApproved(c.req.raw, oauthReqInfo.clientId, await cookieKey(c.env))) {
+  if (await isClientApproved(c.req.raw, approvalKey(oauthReqInfo, c.req.raw), await cookieKey(c.env))) {
     const { stateToken } = await createOAuthState(oauthReqInfo, c.env.OAUTH_KV);
     const { setCookie } = await bindStateToSession(stateToken);
-    return redirectToGoogle(c.req.raw, c.env, stateToken, { "Set-Cookie": setCookie });
+    return redirectToGoogle(c.req.raw, c.env, oauthReqInfo, stateToken, { "Set-Cookie": setCookie });
   }
 
   const { token: csrfToken, setCookie } = generateCSRFProtection();
   return renderApprovalDialog(c.req.raw, {
     client: await c.env.OAUTH_PROVIDER.lookupClient(oauthReqInfo.clientId),
     csrfToken,
-    server: SERVER_INFO,
+    server: isWidget(oauthReqInfo, c.req.raw) ? WIDGET_INFO : SERVER_INFO,
     setCookie,
     state: { oauthReqInfo },
   });
@@ -95,14 +107,13 @@ app.post("/authorize", async (c) => {
     }
     if (!state.oauthReqInfo?.clientId) return c.text("Invalid request", 400);
 
-    const approvedCookie = await addApprovedClient(c.req.raw, state.oauthReqInfo.clientId, await cookieKey(c.env));
+    const approvedCookie = await addApprovedClient(c.req.raw, approvalKey(state.oauthReqInfo, c.req.raw), await cookieKey(c.env));
     const { stateToken } = await createOAuthState(state.oauthReqInfo, c.env.OAUTH_KV);
     const { setCookie } = await bindStateToSession(stateToken);
     const headers = new Headers();
     headers.append("Set-Cookie", approvedCookie);
     headers.append("Set-Cookie", setCookie);
-    headers.set("location", googleAuthorizeUrl(c.env, { redirectUri: new URL("/callback", c.req.url).href, state: stateToken }));
-    return new Response(null, { status: 302, headers });
+    return redirectToGoogle(c.req.raw, c.env, state.oauthReqInfo, stateToken, headers);
   } catch (e) {
     if (e instanceof OAuthError) return e.toResponse();
     return c.text(`Internal error: ${e.message}`, 500);
@@ -139,14 +150,15 @@ app.get("/callback", async (c) => {
     return page("Sign-in incomplete", "<p>Google did not return a refresh token. Remove this app's access at <a href=\"https://myaccount.google.com/permissions\">myaccount.google.com/permissions</a> and connect again.</p>", 400);
   }
   const granted = (tokens.scope || "").split(" ");
-  const missing = SCOPES.filter((s) => !granted.includes(s));
+  const scopes = isWidget(oauthReqInfo, c.req.raw) ? WIDGET_GOOGLE_SCOPES : SCOPES;
+  const missing = scopes.filter((s) => !granted.includes(s));
 
   const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
     request: oauthReqInfo,
     userId: user.sub,
     scope: oauthReqInfo.scope,
     metadata: { label: user.email, missingScopes: missing },
-    // Encrypted by the OAuth provider; only decryptable with a token Claude holds.
+    // Encrypted by the OAuth provider for the authorized client.
     props: { userId: user.sub, email: user.email, refreshToken: tokens.refresh_token },
   });
 

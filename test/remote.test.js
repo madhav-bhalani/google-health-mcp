@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createTestHarness } from "wrangler";
-import { SCOPES } from "../src/core/client.js";
+import { SCOPES, WIDGET_GOOGLE_SCOPES } from "../src/core/client.js";
 
 const CLIENT_CALLBACK = "https://client.example.com/callback";
 const STATE_COOKIE = "__Host-CONSENTED_STATE";
@@ -31,7 +31,7 @@ async function fakeGoogle(url, init) {
   if (hostname === "health.googleapis.com") {
     google.healthPaths.push(pathname);
     const type = pathname.split("/").at(-2);
-    return google.health[type] || json({});
+    return google.health[type]?.clone() || json({});
   }
   return json({ error: `unexpected request to ${hostname}` }, 500);
 }
@@ -212,7 +212,8 @@ test("widgets use their own OAuth audience and only read the requested view", as
 
   const signIn = await consent("/widget");
   const scopes = signIn.google.searchParams.get("scope").split(" ");
-  assert.deepEqual(scopes, ["openid", "email", ...SCOPES.slice(0, 3)]);
+  assert.deepEqual(scopes, ["openid", "email", ...WIDGET_GOOGLE_SCOPES]);
+  assert.ok(scopes.includes("https://www.googleapis.com/auth/googlehealth.nutrition.readonly"));
   assert.equal(signIn.google.searchParams.get("include_granted_scopes"), "false");
   assert.match(signIn.html, /Google Health Widget/);
   const finished = await callback(signIn);
@@ -235,10 +236,15 @@ test("widgets use their own OAuth audience and only read the requested view", as
   const date = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
     timeZone: TIME_ZONE, year: "numeric", month: "numeric", day: "numeric",
   }).formatToParts().filter(({ type }) => type !== "literal").map(({ type, value }) => [type, Number(value)]));
+  const yesterday = new Date(Date.UTC(date.year, date.month - 1, date.day - 1));
+  const previousDate = { year: yesterday.getUTCFullYear(), month: yesterday.getUTCMonth() + 1, day: yesterday.getUTCDate() };
   const rollup = (key, value) => json({ rollupDataPoints: [{ civilStartTime: { date }, [key]: value }] });
   google.health = {
     steps: rollup("steps", { countSum: "0" }),
-    distance: rollup("distance", { millimetersSum: "4600000" }),
+    distance: json({ rollupDataPoints: [
+      { civilStartTime: { date }, distance: { millimetersSum: "4600000" } },
+      { civilStartTime: { date: previousDate }, distance: { millimetersSum: "3200000" } },
+    ] }),
     "active-energy-burned": rollup("activeEnergyBurned", { kcalSum: 340 }),
     "active-zone-minutes": rollup("activeZoneMinutes", { sumInFatBurnHeartZone: "12", sumInCardioHeartZone: "14" }),
     "daily-resting-heart-rate": json({ dataPoints: [{ dailyRestingHeartRate: { date, beatsPerMinute: "57" } }] }),
@@ -255,7 +261,10 @@ test("widgets use their own OAuth audience and only read the requested view", as
   assert.match(activity.headers.get("cache-control"), /no-store/);
   const activityData = await activity.json();
   assert.equal(activityData.time_zone, TIME_ZONE);
-  assert.deepEqual(activityData.data, { steps: 0, distance_km: 4.6, active_calories_kcal: 340, active_zone_minutes: 26 });
+  assert.deepEqual(activityData.data, {
+    steps: 0, distance_km: 4.6, active_calories_kcal: 340, active_zone_minutes: 26,
+    distance_trend_km: [null, null, null, null, null, 3.2, 4.6],
+  });
   assert.equal(google.healthPaths.length, 4);
   assert.ok(google.healthPaths.every((path) => path.endsWith(":dailyRollUp")));
   assert.equal(google.tokenRequests.filter((token) => token.grant_type === "refresh_token").length, 1);
@@ -295,6 +304,39 @@ test("widgets use their own OAuth audience and only read the requested view", as
   assert.equal(data.trend[0].resting_heart_rate_bpm, null);
   assert.equal(data.trend.at(-1).resting_heart_rate_bpm, 57);
   assert.deepEqual(unavailable, { spo2_pct: "google_health_access_denied" });
+
+  const measuredAt = new Date(Date.UTC(year, month - 1, day - 1, 6)).toISOString();
+  google.health["nutrition-log"] = rollup("nutritionLog", {
+    energy: { kcalSum: 828 },
+    totalCarbohydrate: { gramsSum: "45" },
+    totalFat: { gramsSum: 32 },
+    nutrients: [
+      { nutrient: "SODIUM", quantity: { gramsSum: 2 } },
+      { nutrient: "PROTEIN", quantity: { gramsSum: 90 } },
+    ],
+  });
+  google.health["hydration-log"] = rollup("hydrationLog", { amountConsumed: { millilitersSum: 1200 } });
+  google.health.weight = json({ dataPoints: [{ weight: {
+    weightGrams: "72400", sampleTime: { physicalTime: measuredAt },
+  } }] });
+  const daily = await getWidget("daily");
+  assert.equal(daily.status, 200);
+  assert.deepEqual((await daily.json()).data, {
+    consumed_calories_kcal: 828, carbs_g: 45, fat_g: 32, protein_g: 90,
+    water_ml: 1200, weight_kg: 72.4, weight_date: measuredAt.slice(0, 10),
+  });
+  assert.deepEqual(google.healthPaths.slice(-3).map((path) => path.split("/").at(-2)).sort(), ["hydration-log", "nutrition-log", "weight"]);
+
+  google.health["hydration-log"] = json({ error: { message: "fixture missing water scope" } }, 403);
+  google.health["nutrition-log"] = rollup("nutritionLog", { energy: { kcalSum: 0 } });
+  const partialDaily = await getWidget("daily");
+  assert.equal(partialDaily.status, 200);
+  const partial = await partialDaily.json();
+  assert.equal(partial.data.consumed_calories_kcal, 0);
+  assert.equal(partial.data.protein_g, null);
+  assert.equal(partial.data.water_ml, null);
+  assert.equal(partial.data.weight_kg, 72.4);
+  assert.deepEqual(partial.unavailable, { water_ml: "google_health_access_denied" });
 });
 
 test("an approved client skips the consent page next time", async () => {

@@ -9,11 +9,11 @@ export const WIDGET_GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
   "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
   "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
+  "https://www.googleapis.com/auth/googlehealth.nutrition.readonly",
 ];
 
 export const SCOPES = [
   ...WIDGET_GOOGLE_SCOPES,
-  "https://www.googleapis.com/auth/googlehealth.nutrition.readonly",
   "https://www.googleapis.com/auth/googlehealth.ecg.readonly",
   "https://www.googleapis.com/auth/googlehealth.irn.readonly",
   "https://www.googleapis.com/auth/googlehealth.mindfulness.readonly",

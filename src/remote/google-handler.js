@@ -32,7 +32,7 @@ const SERVER_INFO = {
 };
 const WIDGET_INFO = {
   name: "Google Health Widget",
-  description: "Share read-only activity, sleep, and overnight vitals with this widget client. The server fetches data from Google Health when the widget updates and sends it to the authorized client. The server stores the sign-in grant encrypted.",
+  description: "Share read-only activity, sleep, overnight vitals, daily food and water totals, and weight with this widget client. The server fetches data from Google Health when the widget updates and sends it to the authorized client. The server stores the sign-in grant encrypted.",
 };
 
 const isWidget = (oauthRequest, request) => oauthRequest.resource === new URL("/widget", request.url).href;

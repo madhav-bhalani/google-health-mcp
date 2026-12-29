@@ -10,7 +10,7 @@ With your consent, the software reads from the Google Health API: sleep, heart r
 
 ## How it is used
 
-Data is fetched on request through your connected MCP client (such as Claude or ChatGPT) and returned to that client with your consent. When an authorized widget requests an update, the Worker fetches the requested activity, sleep, or vitals data from Google Health and returns it to that widget client. Optional remote memory may retain only the structured personalization changes you explicitly approve. The data is not used for any other purpose, not sold, not shared with anyone else, and not used for advertising, credit or lending decisions, or to train models by this software. No person reads your data.
+Data is fetched on request through your connected MCP client (such as Claude or ChatGPT) and returned to that client with your consent. When an authorized widget requests an update, the Worker fetches the requested activity, sleep, vitals, daily food and water totals, or weight data from Google Health and returns it to that widget client. Optional remote memory may retain only the structured personalization changes you explicitly approve. The data is not used for any other purpose, not sold, not shared with anyone else, and not used for advertising, credit or lending decisions, or to train models by this software. No person reads your data.
 
 ## Storage
 

@@ -1,5 +1,5 @@
 import { ApiError, AuthError, createClient } from "../core/client.js";
-import { addDays, getTimeZone, setTimeZone, today } from "../core/dates.js";
+import { addDays, civilToString, getTimeZone, localTime, setTimeZone, today } from "../core/dates.js";
 import { dailyDate, formatRollup, num, round } from "../core/format.js";
 import { createHealthQueries, isMainNight } from "../core/health-queries.js";
 import { refreshGoogleToken } from "./google.js";
@@ -31,18 +31,24 @@ async function readMetrics(readers) {
   return { values, unavailable };
 }
 
-async function activity(client, date) {
-  async function rollup(type, key) {
-    const rows = await client.dailyRollUp(type, date, date);
-    return rows.map(formatRollup).find((row) => row.date?.slice(0, 10) === date)?.[key];
-  }
+async function rollupForDay(client, date, type, key) {
+  const rows = await client.dailyRollUp(type, date, date);
+  return rows.map(formatRollup).find((row) => row.date?.slice(0, 10) === date)?.[key];
+}
 
+async function activity(client, date) {
+  const rollup = (type, key) => rollupForDay(client, date, type, key);
   const { values, unavailable } = await readMetrics({
     steps: async () => asNumber((await rollup("steps", "steps"))?.countSum),
     active_calories_kcal: async () => asNumber((await rollup("active-energy-burned", "activeEnergyBurned"))?.kcalSum),
     distance_km: async () => {
-      const millimeters = asNumber((await rollup("distance", "distance"))?.millimetersSum);
-      return millimeters === null ? null : round(millimeters / 1e6, 2);
+      const start = addDays(date, -6);
+      const rows = await client.dailyRollUp("distance", start, date);
+      const byDay = new Map(rows.map(formatRollup).map((row) => [row.date?.slice(0, 10), asNumber(row.distance?.millimetersSum)]));
+      return Array.from({ length: 7 }, (_, index) => {
+        const millimeters = byDay.get(addDays(start, index));
+        return Number.isFinite(millimeters) ? round(millimeters / 1e6, 2) : null;
+      });
     },
     active_zone_minutes: async () => {
       const zones = await rollup("active-zone-minutes", "activeZoneMinutes");
@@ -51,7 +57,41 @@ async function activity(client, date) {
       return minutes.length ? minutes.reduce((sum, value) => sum + value, 0) : null;
     },
   });
-  return { data: values, unavailable };
+  const distance = values.distance_km;
+  return { data: { ...values, distance_km: distance?.at(-1) ?? null, distance_trend_km: distance }, unavailable };
+}
+
+async function daily(client, date) {
+  const { values, unavailable } = await readMetrics({
+    consumed_calories_kcal: () => rollupForDay(client, date, "nutrition-log", "nutritionLog"),
+    water_ml: async () => {
+      const water = await rollupForDay(client, date, "hydration-log", "hydrationLog");
+      return asNumber(water?.amountConsumed?.millilitersSum ?? water?.millilitersSum);
+    },
+    weight_kg: async () => {
+      const points = await client.listPoints("weight", "sample", addDays(date, -89), date, { pageSize: 1, maxItems: 1 });
+      const point = points[0]?.weight;
+      const grams = asNumber(point?.weightGrams);
+      if (grams === null) return null;
+      const time = point?.sampleTime;
+      const measuredAt = localTime(time?.physicalTime) ?? civilToString(time?.civilTime);
+      return { kg: round(grams / 1000, 2), date: measuredAt?.slice(0, 10) ?? null };
+    },
+  });
+  const { consumed_calories_kcal: nutrition, water_ml, weight_kg: weight } = values;
+  const protein = nutrition?.nutrients?.find((entry) => entry?.nutrient === "PROTEIN");
+  return {
+    data: {
+      consumed_calories_kcal: asNumber(nutrition?.energy?.kcalSum),
+      carbs_g: asNumber(nutrition?.totalCarbohydrate?.gramsSum),
+      fat_g: asNumber(nutrition?.totalFat?.gramsSum),
+      protein_g: asNumber(protein?.quantity?.gramsSum),
+      water_ml,
+      weight_kg: weight?.kg ?? null,
+      weight_date: weight?.date ?? null,
+    },
+    unavailable,
+  };
 }
 
 async function sleep(client, date) {
@@ -97,7 +137,7 @@ async function vitals(client, date) {
   return { data, unavailable };
 }
 
-const views = { activity, sleep, vitals };
+const views = { activity, daily, sleep, vitals };
 const REAUTH_HINT = "Sign in to Google Health again from your widget client";
 
 export async function widgetHandler(request, env, ctx) {

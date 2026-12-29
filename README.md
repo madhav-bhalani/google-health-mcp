@@ -175,11 +175,12 @@ The Cloudflare Worker exposes a read-only JSON endpoint for personal widgets. It
 
 | Request | Data returned |
 |---|---|
-| `GET /widget?view=activity` | Today's steps, active calories in kcal, distance in km, and Active Zone Minutes |
+| `GET /widget?view=activity` | Today's steps, active calories in kcal, distance in km, Active Zone Minutes, and the last seven daily distance totals |
+| `GET /widget?view=daily` | Today's logged calories consumed, carbs, fat, protein, and water, plus the newest weight reading in kg and its date from the past 90 days |
 | `GET /widget?view=sleep` | The main sleep session ending today, with duration, sleep stages, efficiency, and the stage timeline when recorded |
 | `GET /widget?view=vitals` | Today's HRV, resting heart rate, SpO₂, breathing rate, and skin temperature deviation in °C, plus seven calendar days of HRV and resting heart rate |
 
-Register the widget client at `/register` with its redirect URI. Use the existing `/authorize` and `/token` endpoints with authorization code flow, S256 PKCE, and `resource=https://<worker-host>/widget`. Use the resulting access token in the `Authorization: Bearer <access_token>` header. Refresh it through `/token` using the widget client's refresh token and keep the latest refresh token in secure storage, such as Scriptable's Keychain. The widget authorization asks Google for read-only activity, sleep, and vitals permissions.
+Register the widget client at `/register` with its redirect URI. Use the existing `/authorize` and `/token` endpoints with authorization code flow, S256 PKCE, and `resource=https://<worker-host>/widget`. Use the resulting access token in the `Authorization: Bearer <access_token>` header. Refresh it through `/token` using the widget client's refresh token and keep the latest refresh token in secure storage, such as Scriptable's Keychain. The widget authorization asks Google for read-only access to activity, sleep, health measurements, and nutrition. Google's nutrition permission covers logged food and water.
 
 ~~~json
 {
@@ -197,6 +198,33 @@ Register the widget client at `/register` with its redirect URI. Use the existin
 ~~~
 
 A missing reading is `null`, and a measured zero is `0`. If only some Google requests fail, the response includes an `unavailable` map keyed by metric. If the whole view fails, the endpoint returns an HTTP error. `fetched_at` is the time the Worker fetched the data. The Worker sends `Cache-Control: private, no-store` with widget responses.
+
+#### Install the Home Screen widgets on iPhone
+
+1. Deploy the Worker with the `/widget` endpoint and install the current Scriptable app on your iPhone. Interactive refresh requires iOS 17 or later.
+2. Install [Doto Bold](scriptable/fonts/Doto-Bold.ttf) using an iPhone font installer for square dot-matrix numerals. This is the static Doto face with `wght=700` and `ROND=0`, licensed under the [SIL Open Font License](scriptable/fonts/OFL-Doto.txt).
+3. Create a new script in Scriptable named **Google Health Vitals**. Paste the contents of [Google Health Vitals.js](scriptable/Google%20Health%20Vitals.js).
+4. Run the script once in Scriptable. Enter your Worker's HTTPS origin, for example `https://your-worker.workers.dev`, and authorize Google Health in Safari. Return to Scriptable when prompted. If Safari stays on the callback address, copy that address, run the script again within ten minutes, and choose **Paste Safari callback URL**.
+5. On the Home Screen, add the desired Scriptable widget size. In **Edit Widget**, choose **Google Health Vitals** for every widget. They share the same sign-in.
+
+Each Small widget shows one metric. Point each Small widget at the same script and set its **Parameter** independently. In Scriptable, choose **Preview Small Widget** to see any of the six layouts.
+
+| Metric | Parameter |
+| --- | --- |
+| Steps (emerald, default) | `metric=steps` |
+| Active Zone Minutes (violet) | `metric=active-zone-minutes` |
+| Active Calories (amber) | `metric=active-calories` |
+| Total Calories consumed with carbs, fat, and protein (copper) | `metric=total-calories` |
+| Water in mL with goal progress (blue) | `metric=water` |
+| Weight (graphite) | `metric=weight` |
+
+Total Calories, Water, and Weight use the Worker's `/widget?view=daily` endpoint. If you connected before the Worker requested nutrition access, choose **Connect or change Worker** to grant access after the update is deployed.
+
+The Water ring uses today's logged intake from Google Health. The API hydration rollup provides the logged volume. The goal is configured in Scriptable and defaults to 2,000 mL. Set your own goal in milliliters with a parameter such as `metric=water&goal=2500`.
+
+The Medium Sleep widget defaults to time asleep, formatted like **7h42m**, with a sleep-stage timeline and totals. Set `metric=deep`, `metric=rem`, or `metric=efficiency` in its **Parameter** field to change the main reading. The Large Overnight Vitals widget defaults to resting heart rate. Set `metric=hrv` to feature HRV. Every widget accepts `theme=dark` (default), `theme=light`, or `theme=system`. Separate options with `&`, for example `metric=water&theme=system`.
+
+Tap the circular arrow to fetch the latest readings available in Google Health. On Medium and Large widgets, check the **Fetched** time at the bottom. It includes seconds so a refresh within the same minute is visible. If your version of Scriptable lacks custom widget actions, the Medium or Large arrow opens an updated preview in Scriptable. Automatic updates are requested after 30 minutes, with exact scheduling controlled by iOS. The script saves sign-in tokens and the last fetched readings for each widget in the iPhone Keychain so the widget can display that snapshot during a temporary connection failure. **Remove sign-in from this iPhone** in the script clears the local credentials and snapshots.
 
 ## Step 2B: Local (Claude Desktop on macOS)
 

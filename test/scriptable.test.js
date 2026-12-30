@@ -153,7 +153,7 @@ test("Each Small metric, Medium sleep, and Large vitals use the matching data an
       this.items.push(stack);
       return stack;
     }
-    setPadding() {}
+    setPadding(...padding) { this.padding = padding; }
     addSpacer(length) { this.items.push({ spacer: length }); }
     layoutVertically() {}
     centerAlignContent() {}
@@ -231,12 +231,18 @@ test("Each Small metric, Medium sleep, and Large vitals use the matching data an
     const widget = await render("small", false, `metric=${metric}`);
     assert.deepEqual(widget.labels.slice(0, -1).map(({ value }) => value), [title, reading, unit, detail].filter(Boolean));
     assert.equal(widget.labels[title ? 1 : 0].font.name, "Doto-Bold");
-    assert.equal(widget.images[0], symbol);
-    assert.deepEqual(widget.buttons, [{ title: "↻", id: "refresh" }]);
+    assert.deepEqual(widget.images.slice(0, 2), [symbol, "arrow.clockwise"]);
+    assert.deepEqual(widget.buttons, []);
+    assert.deepEqual(widget.actions, [{ title: "Refresh", id: "refresh" }]);
+    const refresh = widget.items[0].items.at(-1);
+    assert.deepEqual(refresh.size, new point(36, 26));
+    assert.deepEqual(refresh.items[1].size, new point(22, 22));
+    assert.equal(widget.padding[2], 14);
+    assert.equal(widget.items.at(-3).spacer, metric === "water" ? 4 : 6);
     if (metric === "water") {
-      assert.deepEqual(widget.images[1].size, new point(104, 104));
+      assert.deepEqual(widget.images.at(-1).size, new point(98, 98));
     } else {
-      assert.deepEqual(widget.images, [symbol]);
+      assert.equal(widget.images.length, 2);
     }
     if (metric === "weight") assert.match(widget.labels.at(-1).value, /^Fetched /);
     palettes.add(widget.backgroundGradient.colors[0].hex);
@@ -245,9 +251,12 @@ test("Each Small metric, Medium sleep, and Large vitals use the matching data an
   const standardWater = await render("small", false, "metric=water");
   const customWater = await render("small", false, "metric=water&goal=2400");
   assert.ok(customWater.labels.some(({ value }) => value === "Goal 2,400 mL"));
-  const track = standardWater.images[1].paths[0].ellipse;
+  const track = standardWater.images.at(-1).paths[0].ellipse;
   assert.equal(track.width, track.height, "track is a full circle");
-  assert.ok(customWater.images[1].ellipses.at(-1).x > standardWater.images[1].ellipses.at(-1).x);
+  assert.ok(customWater.images.at(-1).ellipses.at(-1).x > standardWater.images.at(-1).ellipses.at(-1).x);
+  const legacyWater = await render("small", false, "metric=water", true, { linkFallback: true });
+  assert.deepEqual(legacyWater.buttons, [{ title: "↻", id: "refresh" }]);
+  assert.deepEqual(legacyWater.images.at(-1).size, new point(84, 84));
   const defaults = await render("small");
   assert.equal(defaults.labels[0].value, "Steps");
   const removedDistance = await render("small", false, "metric=distance");
@@ -263,15 +272,17 @@ test("Each Small metric, Medium sleep, and Large vitals use the matching data an
   data.daily.water_ml = 2800;
   const overGoal = await render("small", true, "metric=water");
   assert.deepEqual(overGoal.labels.slice(0, 2).map(({ value }) => value), ["2800", "mL"]);
-  assert.equal(overGoal.images[1].paths.length, 1, "a completed ring draws one unbroken circle");
-  assert.deepEqual({ ...overGoal.images[1].paths[0].ellipse }, { ...track });
-  assert.deepEqual(overGoal.images[1].ellipses, [], "a completed ring has no end marker");
+  const completedRing = overGoal.images.at(-1);
+  assert.equal(completedRing.paths.length, 1, "a completed ring draws one unbroken circle");
+  assert.deepEqual({ ...completedRing.paths[0].ellipse }, { ...track });
+  assert.deepEqual(completedRing.ellipses, [], "a completed ring has no end marker");
 
   unavailable = { water_ml: "google_health_access_denied" };
   data.daily.water_ml = null;
   const water = await render("small", true, "metric=water");
   assert.deepEqual(water.labels.map(({ value }) => value), ["–", "mL", "Reconnect for water"]);
-  assert.equal(water.images[1].paths.length, 1, "only the track is drawn for an unavailable reading");
+  assert.equal(water.images.at(-1).paths.length, 1, "only the track is drawn for an unavailable reading");
+  assert.deepEqual(water.images.at(-1).size, new point(88, 88));
   const weight = await render("small", false, "metric=weight");
   assert.deepEqual(weight.labels.slice(0, -1).map(({ value }) => value), ["Weight", "72.4", "kg · Dec 28"]);
   assert.match(weight.labels.at(-1).value, /^Fetched /);

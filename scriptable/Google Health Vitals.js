@@ -5,7 +5,7 @@ const WIDGET_PATH = "/widget";
 const REFRESH_MS = 30 * 60 * 1000;
 const PENDING_MS = 10 * 60 * 1000;
 const WATER_GOAL_ML = 2000;
-const WATER_RING_SIZE = 104;
+const WATER_RING_SIZE = 98;
 const SNAPSHOTS = { activity: "activity-snapshot", daily: "daily-snapshot", sleep: "sleep-snapshot", vitals: "snapshot" };
 const METRICS = {
   resting: { key: "resting_heart_rate_bpm", label: "Resting heart rate", unit: "bpm" },
@@ -422,17 +422,19 @@ function addSymbol(stack, name, size, tint) {
 }
 
 function addRefreshIcon(header, family, palette, scriptUrl) {
+  const compact = family === "small";
+  const diameter = compact ? 22 : 28;
   const target = header.addStack();
-  target.size = new Size(44, 36);
+  target.size = compact ? new Size(36, 26) : new Size(44, 36);
   target.centerAlignContent();
   target.addSpacer();
   const circle = target.addStack();
-  circle.size = new Size(28, 28);
-  circle.cornerRadius = 14;
+  circle.size = new Size(diameter, diameter);
+  circle.cornerRadius = diameter / 2;
   circle.backgroundColor = new Color(palette.ink, 0.12);
   circle.centerAlignContent();
   circle.addSpacer();
-  addSymbol(circle, "arrow.clockwise", 15, palette.ink);
+  addSymbol(circle, "arrow.clockwise", compact ? 12 : 15, palette.ink);
   circle.addSpacer();
   target.addSpacer();
 
@@ -453,9 +455,10 @@ function makeWidget(palette, title, family = "large", icon) {
   gradient.startPoint = new Point(palette.chart ? 0.5 : 1, 0);
   gradient.endPoint = new Point(palette.chart ? 0.5 : 0, 1);
   widget.backgroundGradient = gradient;
-  if (family === "small" && palette.chart) widget.setPadding(4, 11, 5, 11);
-  else if (family === "small") widget.setPadding(8, 11, 8, 11);
-  else if (family === "medium") widget.setPadding(8, 14, 13, 14);
+  if (family === "small") {
+    widget.setPadding(palette.chart ? 6 : 8, 11, 14, 11);
+    widget.spacing = 0;
+  } else if (family === "medium") widget.setPadding(8, 14, 13, 14);
   else widget.setPadding(14, 15, 17, 15);
   widget.url = URLScheme.forRunningScript();
   widget.refreshAfterDate = new Date(Date.now() + REFRESH_MS);
@@ -467,16 +470,18 @@ function makeWidget(palette, title, family = "large", icon) {
   } else {
     text(header, title, 13, palette.ink, true);
   }
+  let usesDefaultRefresh = false;
   if (read("session")) {
-    if (family !== "small") {
+    if (family !== "small" || typeof header.setAction === "function") {
       header.addSpacer();
       addRefreshIcon(header, family, palette, widget.url);
     } else if (typeof header.addButton === "function") {
       header.addSpacer();
       header.addButton("↻", { id: "refresh" });
+      usesDefaultRefresh = true;
     }
   }
-  return widget;
+  return { widget, usesDefaultRefresh };
 }
 
 function fetchedLabel(response, note, showSeconds = false) {
@@ -496,7 +501,7 @@ function addFetchedFooter(widget, response, note, palette) {
 function renderVitals({ response, note }, { dark, metric: selectedMetric }) {
   const palette = dark ? THEMES.dark : THEMES.light;
   const metric = selectedMetric === "hrv" ? METRICS.hrv : METRICS.resting;
-  const widget = makeWidget(palette, "Overnight vitals");
+  const { widget } = makeWidget(palette, "Overnight vitals");
   widget.addSpacer(8);
   if (!response) {
     text(widget, note || "No readings available", 12, palette.muted);
@@ -623,7 +628,7 @@ function sleepChart(night, totals, palette, width, height) {
 
 function renderSleep({ response, note }, { dark, metric }) {
   const palette = dark ? SLEEP_THEMES.dark : SLEEP_THEMES.light;
-  const widget = makeWidget(palette, "Last night", "medium");
+  const { widget } = makeWidget(palette, "Last night", "medium");
   widget.addSpacer(3);
   const night = response?.data;
   if (!night) {
@@ -713,11 +718,11 @@ function chartMarker(draw, point, palette) {
   draw.fillEllipse(new Rect(point.x - 3.5, point.y - 3.5, 7, 7));
 }
 
-function drawWaterRing(milliliters, goal, palette) {
-  const center = WATER_RING_SIZE / 2;
+function drawWaterRing(milliliters, goal, palette, size) {
+  const center = size / 2;
   const radius = center - 7;
   const draw = new DrawContext();
-  draw.size = new Size(WATER_RING_SIZE, WATER_RING_SIZE);
+  draw.size = new Size(size, size);
   draw.opaque = false;
   draw.respectScreenScale = true;
   const track = new Path();
@@ -743,17 +748,17 @@ function drawWaterRing(milliliters, goal, palette) {
   return draw.getImage();
 }
 
-function addWaterRing(widget, number, unit, value, goal, palette) {
+function addWaterRing(widget, number, unit, value, goal, palette, size) {
   const row = widget.addStack();
   row.addSpacer();
   const ring = row.addStack();
   ring.layoutVertically();
-  ring.size = new Size(WATER_RING_SIZE, WATER_RING_SIZE);
-  ring.backgroundImage = drawWaterRing(value, goal, palette);
+  ring.size = new Size(size, size);
+  ring.backgroundImage = drawWaterRing(value, goal, palette, size);
   ring.addSpacer();
   const digits = ring.addStack();
   digits.addSpacer();
-  readingText(digits, number, smallReadingSize(number, 29, 70), palette);
+  readingText(digits, number, smallReadingSize(number, 29, size - 32), palette);
   digits.addSpacer();
   const caption = ring.addStack();
   caption.addSpacer();
@@ -766,7 +771,7 @@ function addWaterRing(widget, number, unit, value, goal, palette) {
 function renderSmall({ response, note }, { dark, waterGoal }, selection) {
   const metric = SMALL_METRICS[selection];
   const palette = SMALL_THEMES[selection][dark ? "dark" : "light"];
-  const widget = makeWidget(palette, metric.label, "small", metric.icon);
+  const { widget, usesDefaultRefresh } = makeWidget(palette, metric.label, "small", metric.icon);
   const value = response?.data[metric.key];
   const hasValue = Number.isFinite(value);
   const number = hasValue
@@ -774,10 +779,14 @@ function renderSmall({ response, note }, { dark, waterGoal }, selection) {
     : "–";
   const macros = metric.macros ? macroLabel(response?.data) : null;
   const unit = hasValue ? metric.unit : null;
+  const showWaterDetails = selection === "water" && hasValue && !note;
 
   widget.addSpacer();
   if (selection === "water") {
-    addWaterRing(widget, number, metric.unit, value, waterGoal, palette);
+    let size = WATER_RING_SIZE;
+    if (usesDefaultRefresh) size -= 14;
+    if (!showWaterDetails) size -= 10;
+    addWaterRing(widget, number, metric.unit, value, waterGoal, palette, size);
   } else {
     text(widget, metric.label, 12, palette.ink, true);
     widget.addSpacer(2);
@@ -788,13 +797,15 @@ function renderSmall({ response, note }, { dark, waterGoal }, selection) {
       text(widget, macros, 9, palette.ink, true);
     }
   }
+  widget.addSpacer(selection === "water" ? 4 : 6);
   widget.addSpacer();
   const footerText = smallFooter(response, note, metric, hasValue);
-  if (selection === "water" && hasValue && !note) {
+  if (showWaterDetails) {
     const footer = widget.addStack();
+    footer.setPadding(0, 3, 0, 3);
     text(footer, `Goal ${waterGoal.toLocaleString("en-US")} mL`, 8, palette.muted);
     footer.addSpacer();
-    text(footer, footerText, 8, palette.muted);
+    text(footer, footerText, 8, palette.muted).rightAlignText();
   } else {
     text(widget, footerText, 9, palette.muted).lineLimit = 2;
   }
